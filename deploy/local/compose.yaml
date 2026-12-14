@@ -38,8 +38,8 @@ x-app: &app
     PUBLIC_WORKER_IMAGE: ghcr.io/aburan28/ecc-challenges-worker@sha256:0000000000000000000000000000000000000000000000000000000000000000
     KEY_PEPPER: local-stack-pepper-not-a-secret-0000
     SESSION_SECRET: local-stack-session-not-a-secret-00
-    GITHUB_CLIENT_ID: local-not-configured
-    GITHUB_CLIENT_SECRET: local-not-configured
+    GITHUB_CLIENT_ID: Iv23liLOCALSTACK0000
+    GITHUB_CLIENT_SECRET: local-stack-github-not-a-secret-00000000
   volumes:
     - local-ca:/ca:ro
     - ../../scripts:/app/scripts:ro

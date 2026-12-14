@@ -7,6 +7,13 @@ import os
 import re
 from urllib.parse import quote, urlencode, urlparse
 
+# GitHub client IDs take the modern `Iv23…`/`Ov23…` form or the older
+# `Iv1.<16 hex>` one. Matching the shape, rather than only checking that the
+# value is non-empty, is what keeps a placeholder such as "not-configured" from
+# reaching contributors as a sign-in link no GitHub app will answer.
+GITHUB_CLIENT_ID_PATTERN = r"(?:[IO]v23[A-Za-z0-9]{16}|Iv1\.[0-9a-f]{16})"
+GITHUB_CLIENT_SECRET_LENGTH = 40
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -88,6 +95,12 @@ class Settings:
                 raise ValueError(f"{name} is required")
         if web and (len(result.key_pepper) < 32 or len(result.session_secret) < 32):
             raise ValueError("KEY_PEPPER and SESSION_SECRET need at least 32 characters")
+        if web and not re.fullmatch(GITHUB_CLIENT_ID_PATTERN, result.github_client_id):
+            raise ValueError("GITHUB_CLIENT_ID must be a GitHub client ID, not a placeholder")
+        if web and len(result.github_client_secret) < GITHUB_CLIENT_SECRET_LENGTH:
+            raise ValueError(
+                f"GITHUB_CLIENT_SECRET must be a GitHub client secret of at least "
+                f"{GITHUB_CLIENT_SECRET_LENGTH} characters, not a placeholder")
         if not (1 <= result.run_id_start <= result.run_id_end <= 65534):
             raise ValueError("invalid 16-bit run ID range")
         if result.point_index_mode not in ("dynamodb", "compact"):
