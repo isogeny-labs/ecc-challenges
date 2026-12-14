@@ -112,6 +112,43 @@ jobs:
           python-version: '3.12'
           architecture: ${{ matrix.arch }}
       - run: python -m pip install 'pytest>=8,<10'
+      - name: Raise Clang to the floor the image's MSVC STL demands
+        # windows-2025 ships LLVM 20.1.8 beside an MSVC 14.52 STL whose
+        # <yvals_core.h> hard-errors on Clang older than 22 (STL1000), so the
+        # Windows `small` macro guard in test_portable_engine.py cannot
+        # compile anything. Raise Clang only while the image is short of that
+        # floor; once it catches up this step finds nothing to do. Clang on
+        # windows-11-arm already satisfies its own STL, so leave it alone.
+        # The step only ever adds signal: when Chocolatey cannot reach the
+        # floor either it warns and the job runs exactly as it does today.
+        if: matrix.name == 'windows-x86_64'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $floor = 22
+          $bin = 'C:\Program Files\LLVM\bin'
+          function Get-ClangMajor {
+            $exe = Join-Path $bin 'clang++.exe'
+            if (-not (Test-Path $exe)) { return 0 }
+            $line = & $exe --version | Select-Object -First 1
+            if ($line -match 'clang version (\d+)') { return [int]$Matches[1] }
+            return 0
+          }
+          $before = Get-ClangMajor
+          Write-Host "clang major before: $before (MSVC STL floor: $floor)"
+          if ($before -lt $floor) {
+            choco upgrade llvm -y --no-progress
+            if ($LASTEXITCODE -ne 0) {
+              Write-Warning "choco upgrade llvm exited $LASTEXITCODE"
+            }
+            $after = Get-ClangMajor
+            Write-Host "clang major after: $after"
+            if ($after -lt $floor) {
+              Write-Warning "Chocolatey's llvm gives clang $after, still below the MSVC STL floor of $floor; the STL1000 failure stands"
+            }
+          }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $global:LASTEXITCODE = 0
       - name: Native installer (Windows PowerShell 5.1)
         shell: powershell
         run: ./deploy/native/install.ps1 -Prefix "$env:RUNNER_TEMP\ecc"
