@@ -18,6 +18,8 @@ from urllib.request import Request, urlopen
 import boto3
 from botocore.exceptions import ClientError
 
+from ecc_challenges.settings import GITHUB_CLIENT_ID_PATTERN, GITHUB_CLIENT_SECRET_LENGTH
+
 
 def outputs(cfn, stack: str) -> dict[str, str]:
     row = cfn.describe_stacks(StackName=stack)["Stacks"][0]
@@ -158,8 +160,10 @@ def main() -> None:
         raise RuntimeError("TLS certificate must cover the apex and www hostnames")
     github = sm.describe_secret(SecretId="ecc-challenges/github-oauth")
     oauth = json.loads(sm.get_secret_value(SecretId=github["ARN"])["SecretString"])
-    if not oauth.get("client_id") or not oauth.get("client_secret"):
-        raise RuntimeError("GitHub App client ID and client secret are not populated")
+    if not re.fullmatch(GITHUB_CLIENT_ID_PATTERN, oauth.get("client_id", "")):
+        raise RuntimeError("the client ID in ecc-challenges/github-oauth is missing or a placeholder")
+    if len(oauth.get("client_secret", "")) < GITHUB_CLIENT_SECRET_LENGTH:
+        raise RuntimeError("the client secret in ecc-challenges/github-oauth is missing or a placeholder")
     subnets = public_subnets(session.client("ec2"), args.vpc_id)
     params = {
         "VpcId": args.vpc_id, "SubnetA": subnets[0], "SubnetB": subnets[1],
