@@ -57,16 +57,26 @@ def test_self_test_and_probe(engine, probe):
 
 def test_engine_compiles_with_windows_rpc_small_macro(tmp_path):
     """The Windows SDK's RPC macro must not replace the EC small() helper."""
-    compiler = shutil.which("clang++") or shutil.which("g++")
-    if compiler is None:
-        pytest.skip("a GCC-compatible C++ compiler is unavailable")
+    if shutil.which("cmake") is None:
+        pytest.skip("CMake is unavailable")
     source = tmp_path / "windows_rpc_macro.cpp"
     source.write_text('#define small char\n#include "engine.cu"\n')
-    compiled = subprocess.run(
-        [compiler, "-std=c++17", "-fsyntax-only", "-I",
-         str(ROOT / "worker/generic"), str(source)],
+    (tmp_path / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.21)\n"
+        "project(windows_rpc_macro LANGUAGES CXX)\n"
+        "add_library(rpc_macro OBJECT windows_rpc_macro.cpp)\n"
+        "target_compile_features(rpc_macro PRIVATE cxx_std_17)\n"
+        f'target_include_directories(rpc_macro PRIVATE "{(ROOT / "worker/generic").as_posix()}")\n'
+    )
+    build = tmp_path / "build"
+    configured = subprocess.run(
+        ["cmake", "-S", str(tmp_path), "-B", str(build)],
         capture_output=True, text=True, timeout=120)
-    assert compiled.returncode == 0, compiled.stderr
+    assert configured.returncode == 0, configured.stdout + configured.stderr
+    compiled = subprocess.run(
+        ["cmake", "--build", str(build), "--config", "Release"],
+        capture_output=True, text=True, timeout=120)
+    assert compiled.returncode == 0, compiled.stdout + compiled.stderr
 
 
 @pytest.mark.parametrize("campaign", instance_ids())
