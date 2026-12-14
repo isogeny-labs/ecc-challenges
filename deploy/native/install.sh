@@ -114,7 +114,7 @@ fi
 echo "installing client to $prefix"
 rm -rf "${prefix:?}/lib"
 mkdir -p "$prefix/lib/ecc_challenges"
-cp "$repo/worker/client.py" "$repo/worker/protocol.py" "$prefix/lib/"
+cp "$repo/worker/client.py" "$repo/worker/preflight.py" "$repo/worker/protocol.py" "$prefix/lib/"
 cp -R "$repo/worker/generic" "$prefix/lib/generic"
 cp "$repo/src/ecc_challenges/__init__.py" "$prefix/lib/ecc_challenges/"
 cp -R "$repo/src/ecc_challenges/multicurve" "$prefix/lib/ecc_challenges/multicurve"

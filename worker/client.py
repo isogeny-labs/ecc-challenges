@@ -18,6 +18,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+import preflight
 from protocol import CAMPAIGN, DP_WEIGHT, DP_WEIGHTS, WALK_ID, MAX_BATCH_BYTES, check_checkpoint
 from generic.heartbeat import Heartbeat
 
@@ -35,14 +36,39 @@ def log(message: str) -> None:
 
 
 def read_api_key() -> str:
-    """Accept a mounted secret file or a provider-injected environment secret."""
+    """Accept a mounted secret file or a provider-injected environment secret.
+
+    Each way the key can be unusable raises KeyUnavailable, a ValueError that
+    carries the exit code --preflight reports, so a container that dies here
+    is told apart from one that dies on the network or the campaign.
+    """
     from_environment = os.environ.pop("ECC_API_KEY", None)
     key_path = Path(os.environ.get("ECC_API_KEY_FILE", "/run/secrets/ecc_api_key"))
     if from_environment is not None and key_path.is_file():
-        raise ValueError("provide the API key by file or environment, not both")
-    key = (from_environment if from_environment is not None else key_path.read_text()).strip()
+        raise preflight.KeyUnavailable(
+            "provide the API key by file or environment, not both",
+            preflight.EXIT_KEY_MALFORMED,
+            remedy="unset ECC_API_KEY or unmount the key file")
+    if from_environment is not None:
+        raw = from_environment
+    else:
+        try:
+            raw = key_path.read_text()
+        except FileNotFoundError:
+            raise preflight.KeyUnavailable(
+                f"no API key: set ECC_API_KEY or mount one at {key_path}",
+                preflight.EXIT_KEY_MISSING,
+                remedy="create a key on the dashboard, then mount or export it") from None
+        except OSError as exc:
+            # A secret mounted for root is unreadable to the image's 10001 user.
+            raise preflight.KeyUnavailable(
+                f"cannot read {key_path}: {exc.strerror}", preflight.EXIT_KEY_MISSING,
+                remedy="make the key file readable by the worker user") from None
+    key = raw.strip()
     if not re.fullmatch(r"ecc1_[0-9a-f]{24}_[A-Za-z0-9_-]{43}", key):
-        raise ValueError("contributor API key is invalid")
+        raise preflight.KeyUnavailable(
+            "contributor API key is invalid", preflight.EXIT_KEY_MALFORMED,
+            remedy="copy the key again from the dashboard")
     return key
 
 
@@ -249,21 +275,34 @@ def default_campaign(root: Path) -> str:
     return NEW_RUN_CAMPAIGN
 
 
+def resolve_target(root: Path) -> tuple[int, str]:
+    """The protocol and campaign this state directory would start on.
+
+    Reading only the environment and the directory's own files, so --preflight
+    reports the same choice main() makes without taking it.
+    """
+    protocol = os.environ.get("ECC_PROTOCOL")
+    if protocol not in (None, "1", "2"):
+        raise preflight.ConfigurationError("ECC_PROTOCOL must be 1 or 2")
+    fallback = CAMPAIGN if protocol == "1" else default_campaign(root)
+    campaign = (os.environ.get("ECC_CAMPAIGN") or fallback).lower()
+    legacy_resume = (root / "state.json").exists()
+    if protocol == "2" or (protocol is None and not legacy_resume):
+        return 2, campaign
+    if campaign != CAMPAIGN:
+        raise preflight.ConfigurationError(
+            "protocol 1 supports only ecc2k-130; select protocol 2")
+    return 1, campaign
+
+
 def main() -> int:
     root = Path(os.environ.get("ECC_STATE_DIR", "/data"))
     root.mkdir(parents=True, exist_ok=True)
     key = read_api_key()
-    protocol = os.environ.get("ECC_PROTOCOL")
-    fallback = CAMPAIGN if protocol == "1" else default_campaign(root)
-    campaign = (os.environ.get("ECC_CAMPAIGN") or fallback).lower()
-    if protocol not in (None, "1", "2"):
-        raise ValueError("ECC_PROTOCOL must be 1 or 2")
-    legacy_resume = (root / "state.json").exists()
-    if protocol == "2" or (protocol is None and not legacy_resume):
+    protocol, campaign = resolve_target(root)
+    if protocol == 2:
         from generic.client import main as generic_main
         return generic_main(root, key, campaign)
-    if campaign != CAMPAIGN:
-        raise ValueError("protocol 1 supports only ecc2k-130; select protocol 2")
     api = API(os.environ["ECC_API_URL"], key, campaign)
     state = ensure_identity(api, root)
     client = os.environ.get("ECC_CLIENT", "/opt/ecc2k130/ec2k-gpu")
@@ -365,9 +404,14 @@ if __name__ == "__main__":
         if sys.argv[1:] == ["--check"]:
             from generic.check import worker_main
             raise SystemExit(worker_main())
+        if sys.argv[1:] == ["--preflight"]:
+            raise SystemExit(preflight.main())
         if sys.argv[1:]:
-            raise ValueError("usage: client.py [--check]")
+            raise preflight.ConfigurationError("usage: client.py [--check | --preflight]")
         raise SystemExit(main())
     except Exception as exc:
-        print(f"public worker failed ({type(exc).__name__}: {exc})", file=sys.stderr)
-        raise SystemExit(1)
+        code = preflight.classify(exc)
+        print(f"public worker failed ({type(exc).__name__}: {exc}) "
+              f"status={preflight.CODE_NAMES.get(code, 'internal_error')} exit={code}",
+              file=sys.stderr)
+        raise SystemExit(code)

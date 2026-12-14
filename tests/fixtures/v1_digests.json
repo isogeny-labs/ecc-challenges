@@ -4,7 +4,7 @@
  "verifier/sigma_compatibility.cpp": "d0de662105ed7dae1851d618af3b5ff23af4f4ac3b2c50569ab755b31bda0aad",
  "verifier/sigma_compatibility.h": "b60d207a40c1fcc5abf51cdc38697294b48ba6bc5c0e1cf47bd706573d8a60f7",
  "verifier/test_sigma_compatibility.cpp": "5f32b91fac4c00a7860a37cc21f7ec4ec784cdbb9a6b2ce1d1af336203d547ba",
- "worker/client.py": "d8b1ecc5cfbe06de33d0e15ee9374cb01129d32fbb489f282527a283f88d3db2",
+ "worker/client.py": "bfa62372174c6f627c2ad0ae5be2639e5db4d4eba4f64f7895d3fe5a1e07c651",
  "worker/legacy_relay.py": "daac012e86adcffb31d8e970f68fa7ff583a7557e94474349b519b023dc0a910",
  "worker/protocol.py": "13a7044c27960abd0e0c2f4aa4bbd64793034e7758ce086b5ca1f96253e05bc7"
 }

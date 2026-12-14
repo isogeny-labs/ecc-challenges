@@ -151,6 +151,55 @@ CI checks both final images and runs the CPU image natively on amd64 and arm64.
 The publishing workflow requires the CPU checks and verifies that anonymous
 users can retrieve the published manifests.
 
+### Check that a worker can enroll
+
+`--check` proves the engine computes the right points offline. `--preflight`
+proves the other half: that this container, with this key and these settings,
+would enroll at the gateway. It runs every startup check a worker makes before
+its first walk step and then stops. It registers no run, writes no worker
+state and starts no engine, so it is safe to run against the live gateway and
+beside a worker that is already running.
+
+```sh
+docker run --rm -v ecc-state:/data -v /run/secrets:/run/secrets:ro \
+  "$ECC_WORKER_IMAGE" --preflight
+```
+
+It prints one JSON object and exits 0 when the worker would enroll. Otherwise
+it exits with the code for the failing class, so a fleet can be triaged from
+exit status alone, without collecting logs:
+
+| Exit | Status | Meaning |
+| --- | --- | --- |
+| 0 | `ok` | The worker would enroll |
+| 10 | `configuration_invalid` | `ECC_PROTOCOL`, `ECC_ACTION`, `ECC_WALK`, `ECC_LANES` or `ECC_STEPS_PER_ROUND` is not a value the worker accepts |
+| 11 | `key_missing` | Neither `ECC_API_KEY` nor the key file could be read. A secret mounted for root is unreadable to the image's `10001` user |
+| 12 | `key_malformed` | The key is not a contributor key, or was supplied by file *and* environment |
+| 13 | `gateway_url_invalid` | `ECC_API_URL` is unset, is not an HTTPS origin, or redirects somewhere else |
+| 20 | `gateway_unreachable` | DNS, TCP, TLS or timeout: the provider's egress rules usually explain this one |
+| 21 | `gateway_error` | The gateway answered, with a server error |
+| 22 | `rate_limited` | The gateway rate-limited this worker; retry later |
+| 30 | `key_rejected` | The gateway knows the request and refuses the key: unknown, revoked or disabled |
+| 40 | `campaign_unknown` | The gateway does not serve the selected campaign |
+| 41 | `campaign_incompatible` | The campaign's walk or record format differs from this image: pull the current one |
+| 50 | `state_unusable` | The state directory is unwritable, locked by another worker, holds another protocol, or its run is closed |
+| 1 | `internal_error` | Anything else; the message on stderr names it |
+
+Codes group by tens: 1x local configuration, 2x transport, 3x authentication,
+4x campaign, 5x local state. An ordinary start reports the same codes, so a
+container that dies while enrolling exits with the code its preflight would
+have returned and prints `status=<name> exit=<code>` on stderr.
+
+The report names the campaign the worker would actually run, which is not
+always the one you meant. A state directory with no saved run and no
+`ECC_CAMPAIGN` starts on `eccp-131`, not `ecc2k-130`; see
+[Settings](#settings). Check it before committing a fleet to a long run:
+
+```sh
+docker run --rm -v ecc-state:/data -v /run/secrets:/run/secrets:ro \
+  "$ECC_WORKER_IMAGE" --preflight | python3 -c 'import json,sys; print(json.load(sys.stdin)["selected"]["campaign"])'
+```
+
 ## Docker
 
 The dashboard shows the exact GPU command, with your image digest. On an amd64
