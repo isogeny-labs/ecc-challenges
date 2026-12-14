@@ -23,7 +23,7 @@ RUN apt-mark hold cuda-compat-13-3 cuda-toolkit-13-config-common \
   && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libgomp1 \
   && rm -rf /var/lib/apt/lists/*
-COPY worker/client.py worker/protocol.py /opt/ecc2k130/
+COPY worker/client.py worker/preflight.py worker/protocol.py /opt/ecc2k130/
 COPY worker/generic/ /opt/ecc2k130/generic/
 COPY src/ecc_challenges/__init__.py /opt/ecc2k130/ecc_challenges/__init__.py
 COPY src/ecc_challenges/multicurve/ /opt/ecc2k130/ecc_challenges/multicurve/

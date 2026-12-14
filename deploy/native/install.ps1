@@ -82,7 +82,7 @@ Write-Host "installing client to $Prefix"
 $lib = Join-Path $Prefix 'lib'
 if (Test-Path $lib) { Remove-Item -Recurse -Force $lib }
 New-Item -ItemType Directory -Force (Join-Path $lib 'ecc_challenges') | Out-Null
-Copy-Item "$repo\worker\client.py", "$repo\worker\protocol.py" $lib
+Copy-Item "$repo\worker\client.py", "$repo\worker\preflight.py", "$repo\worker\protocol.py" $lib
 Copy-Item -Recurse "$repo\worker\generic" (Join-Path $lib 'generic')
 Copy-Item "$repo\src\ecc_challenges\__init__.py" (Join-Path $lib 'ecc_challenges')
 Copy-Item -Recurse "$repo\src\ecc_challenges\multicurve" (Join-Path $lib 'ecc_challenges\multicurve')

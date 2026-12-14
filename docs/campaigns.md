@@ -73,6 +73,10 @@ select that image, attach a persistent or network volume at `/data`, set
 key as `ECC_API_KEY`. The worker removes that variable before launching the
 CUDA process. Provider settings that contain the key remain sensitive; where
 available, prefer a read-only mounted file at `/run/secrets/ecc_api_key`.
+Run the image once with `--preflight` before scaling a fleet: it reports the
+campaign the pod would actually join and exits with a code naming any
+enrollment failure, without registering a run. See
+[Check that a worker can enroll](running-a-worker.md#check-that-a-worker-can-enroll).
 
 Adding a new campaign requires, in order:
 
