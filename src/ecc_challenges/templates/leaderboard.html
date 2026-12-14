@@ -31,10 +31,11 @@
   {% endif %}
   <p class="table-note">A point's worth depends on its curve and threshold, so the ranking converts points to estimated rho steps, as the <a href="/pollard-rho#estimate">work estimate</a> on the status page does. An operation on a larger curve also costs more hardware time. Work on solved challenges, suspended runs and batches that failed their checks is left out. The table updates every few minutes.</p>
 </section>
+{% endif %}
 
 <section class="section" id="by-challenge">
   <div class="section-head"><h2>By challenge</h2><p class="muted">Every open challenge has a section here; its table fills in once it has reported work. Rankings use the same estimated-operations measure as the overall table.</p></div>
-  {% if board.challenges %}
+  {% if board and board.challenges %}
   <ul class="board-index" aria-label="Challenge rankings">
     {% for entry in board.challenges.values() %}
     <li><a href="#challenge-{{ entry.id }}">{{ entry.name }}</a><span class="muted">{{ entry.named_total + entry.hidden.accounts }} contributor{{ "s" if entry.named_total + entry.hidden.accounts != 1 }}</span></li>
@@ -42,10 +43,10 @@
   </ul>
   {% endif %}
   {% for id in open_ids %}
-  {% set entry = board.challenges.get(id) %}
+  {% set entry = board.challenges.get(id) if board else none %}
   <section class="challenge-board" id="challenge-{{ id }}">
     <div class="section-head">
-      <div><h3>{{ entry.name if entry else names[id] }}</h3><p class="muted">{% if entry %}{{ entry.field_bits }}-bit field · {% endif %}{{ entry.named_total if entry else 0 }} listed{% if entry and entry.hidden.accounts %}, {{ entry.hidden.accounts }} not listed{% endif %}</p></div>
+      <div><h3>{{ entry.name if entry else names[id] }}</h3><p class="muted">{% if entry %}{{ entry.field_bits }}-bit field · {{ entry.named_total }} listed{% if entry.hidden.accounts %}, {{ entry.hidden.accounts }} not listed{% endif %}{% elif board %}0 listed{% else %}ranking unavailable{% endif %}</p></div>
       <a class="note" href="/challenges/{{ id }}">Challenge page</a>
     </div>
     {% if entry and entry.entries %}
@@ -60,8 +61,10 @@
       {% endif %}
       </tbody>
     </table></div>
-    {% else %}
+    {% elif board %}
     <div class="panel"><p class="muted">No one has reported work on {{ names[id] }} yet.</p></div>
+    {% else %}
+    <div class="panel"><p class="muted">The ranking for {{ names[id] }} is unavailable right now.</p></div>
     {% endif %}
   </section>
   {% endfor %}

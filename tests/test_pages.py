@@ -33,6 +33,18 @@ class Links(HTMLParser):
             self.ids.add(attrs["id"])
 
 
+@pytest.mark.parametrize("name", sorted(TEMPLATES.env.list_templates()))
+def test_every_template_compiles(name):
+    """Name the broken template, rather than every page that renders it.
+
+    A template that does not parse fails whichever test renders a page using
+    it, and those failures name the page and the view, not the mistake. This
+    compiles each template on its own, with the filters the application
+    registers, so the failure names the file and the line.
+    """
+    TEMPLATES.env.get_template(name)
+
+
 def test_documentation_bundle_matches_its_sources():
     assert OUTPUT.read_text() == build_bundle(), "Run python scripts/build_site_docs.py"
     assert not re.search(r"\b[0-9]{12}\b", OUTPUT.read_text())
