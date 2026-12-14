@@ -156,3 +156,49 @@ def test_relative_times_are_singular_for_one_unit():
     assert ago(now - timedelta(minutes=7)) == "7 minutes ago"
     assert ago(now - timedelta(hours=1, minutes=1)) == "1 hour ago"
     assert ago(now - timedelta(hours=1, minutes=30)) == "1.5 hours ago"
+
+
+def render_leaderboard(board):
+    """The leaderboard page exactly as its view renders it."""
+    from ecc_challenges.app import TEMPLATES
+    from ecc_challenges.catalog import CHALLENGES
+    from starlette.requests import Request
+
+    request = Request({"type": "http", "method": "GET", "path": "/leaderboard",
+                       "query_string": b"", "headers": [], "session": {}, "scheme": "https",
+                       "server": ("ecc-challenges.com", 443)})
+    open_challenges = [c for c in CHALLENGES if not c.solved_in_2009]
+    return TEMPLATES.get_template("leaderboard.html").render(
+        request=request, board=board,
+        names={c.id: c.public()["name"] for c in CHALLENGES},
+        open_ids=[c.id for c in open_challenges], open_total=len(open_challenges))
+
+
+def test_every_open_challenge_keeps_its_anchor_when_the_board_is_unavailable():
+    """Challenge pages link to /leaderboard#challenge-<id>, whatever loads.
+
+    The reader returns None when its query fails, and the page says so. The
+    per-challenge anchors are link targets named elsewhere on the site, so
+    they must survive that, and must not claim nobody has reported work.
+    """
+    from ecc_challenges.catalog import CHALLENGES
+
+    page = render_leaderboard(None)
+    assert "The leaderboard is unavailable right now." in page
+    for challenge in CHALLENGES:
+        if not challenge.solved_in_2009:
+            assert f'id="challenge-{challenge.id}"' in page
+    assert "unavailable right now" in page
+    assert "No one has reported work on" not in page
+    assert "0 listed" not in page
+
+
+def test_an_empty_board_still_anchors_every_open_challenge():
+    empty = rank(accounts(), [], [])
+    page = render_leaderboard(empty)
+    from ecc_challenges.catalog import CHALLENGES
+
+    for challenge in CHALLENGES:
+        if not challenge.solved_in_2009:
+            assert f'id="challenge-{challenge.id}"' in page
+    assert "No one has reported work on" in page
