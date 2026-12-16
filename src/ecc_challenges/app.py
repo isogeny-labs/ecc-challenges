@@ -11,8 +11,10 @@ from pathlib import Path
 import secrets
 from urllib.parse import parse_qs
 
+from authlib.integrations.base_client.errors import OAuthError
 from authlib.integrations.starlette_client import OAuth
 import boto3
+import httpx
 from botocore.config import Config
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
@@ -90,7 +92,8 @@ TEMPLATES.env.filters["longdate"] = lambda value: date.fromisoformat(value).strf
 TEMPLATES.env.filters["duration"] = duration
 GTM = "https://www.googletagmanager.com https://*.googletagmanager.com"
 GOOGLE_ANALYTICS = "https://*.google-analytics.com"
-ERROR_TITLES = {401: "Sign in required", 403: "Not allowed", 404: "Page not found", 429: "Slow down"}
+ERROR_TITLES = {401: "Sign in required", 403: "Not allowed", 404: "Page not found", 429: "Slow down",
+                502: "Sign-in unavailable"}
 # Images the templates reference, served from the package by name only.
 ASSETS = {p.name: p.read_bytes() for p in (Path(__file__).parent / "assets").glob("*.png")}
 # One-line installers for the native worker: curl ... | sh and irm ... | iex.
@@ -386,11 +389,27 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
 
     @app.get("/auth/callback")
     async def auth_callback(request: Request):
-        token = await oauth.github.authorize_access_token(request)
-        response = await oauth.github.get("user", token=token)
-        response.raise_for_status()
-        profile = response.json()
-        account_id, login = int(profile["id"]), str(profile["login"])
+        try:
+            token = await oauth.github.authorize_access_token(request)
+        except OAuthError as exc:
+            # GitHub reports a declined authorization as ?error=access_denied; a stale or
+            # replayed callback has no matching state in the session. Anything else
+            # (incorrect_client_credentials, bad_verification_code) is a deployment fault.
+            if exc.error == "access_denied":
+                raise Rejected(400, "GitHub sign-in was cancelled; start again from the challenge page") from None
+            if exc.error == "mismatching_state":
+                raise Rejected(400, "the sign-in attempt expired; start again from the challenge page") from None
+            LOG.error("github token exchange failed: %s: %s", exc.error, exc.description)
+            raise Rejected(502, "GitHub sign-in is misconfigured on this server; "
+                                "please let the operators know") from None
+        try:
+            response = await oauth.github.get("user", token=token)
+            response.raise_for_status()
+            profile = response.json()
+            account_id, login = int(profile["id"]), str(profile["login"])
+        except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
+            LOG.error("github profile lookup failed: %s", type(exc).__name__)
+            raise Rejected(502, "GitHub did not return a usable profile; try again later") from None
         await run_in_threadpool(service.upsert_account, account_id, login)
         campaign = request.session.get("login_campaign", CAMPAIGN)
         if campaign not in BY_ID:
