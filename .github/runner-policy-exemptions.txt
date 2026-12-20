@@ -13,3 +13,9 @@
 # platforms exists in the organization, so these stay on GitHub-hosted
 # runners rather than stop building those binaries.
 .github/workflows/worker-platforms.yml
+#
+# worker-image.yml's image build matrix is ubuntu-22.04 plus
+# ubuntu-22.04-arm: it produces a multi-architecture container image, and the
+# arm64 half has no self-hosted runner to go to. Routing it to the x86_64
+# fleet would build two x86 images and publish one of them as arm64.
+.github/workflows/worker-image.yml
