@@ -71,8 +71,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-22.04-arm]
-    runs-on: ${{ matrix.os }}
+        os: [linux-x86_64]
+    # Owner decision, 2026-12-20: no job runs on a GitHub-hosted runner,
+    # with no exemptions. The entries below were GitHub-hosted and the
+    # self-hosted fleet is x86_64 Linux only.
+    #
+    # COVERAGE LOST: the arm64 half of the multi-architecture worker image is
+    # no longer validated. Restoring that needs a self-hosted ARM64 runner.
+    runs-on: ${{ vars.RUNS_ON || 'wrx90' }}
     steps:
       - uses: actions/checkout@v4
       - run: docker build -f worker/Dockerfile.cpu -t ecc-challenges-worker-cpu:check .

@@ -38,15 +38,22 @@ env:
 jobs:
   unix:
     name: ${{ matrix.name }}
+    # Public repository: a fork's pull request is skipped rather than
+    # run on the owner's workstation (see .github/actionlint.yaml).
+    if: ${{ ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-x86_64, os: ubuntu-22.04 }
-          - { name: linux-arm64, os: ubuntu-22.04-arm }
-          - { name: macos-arm64-metal, os: macos-15 }
-          - { name: macos-x86_64-metal, os: macos-15-intel }
-    runs-on: ${{ matrix.os }}
+          - { name: linux-x86_64 }
+    # Owner decision, 2026-12-20: no job runs on a GitHub-hosted runner,
+    # with no exemptions. The entries below were GitHub-hosted and the
+    # self-hosted fleet is x86_64 Linux only.
+    #
+    # COVERAGE LOST: linux-arm64, macos-arm64-metal and macos-x86_64-metal
+    # worker binaries are no longer built or tested. Restoring them needs
+    # self-hosted ARM64 and macOS runners.
+    runs-on: ${{ vars.RUNS_ON || 'wrx90' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -96,14 +103,24 @@ jobs:
             "$RUNNER_TEMP/ecc/com.ecc-challenges.worker.plist"
 
   windows:
+    if: ${{ vars.WINDOWS_RUNS_ON != '' }}
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: windows-x86_64, os: windows-2025, arch: x64 }
-          - { name: windows-arm64, os: windows-11-arm, arch: arm64 }
-    runs-on: ${{ matrix.os }}
+          - { name: windows-x86_64, arch: x64 }
+          - { name: windows-arm64, arch: arm64 }
+    # Owner decision, 2026-12-20: no job runs on a GitHub-hosted runner,
+    # with no exemptions. The entries below were GitHub-hosted and the
+    # self-hosted fleet is x86_64 Linux only.
+    #
+    # Every entry here is Windows and nothing in the self-hosted fleet can
+    # serve it, so the job is skipped until WINDOWS_RUNS_ON names a runner.
+    # It reports `skipped`, never a green Windows result from a Linux host.
+    #
+    # COVERAGE LOST while unset: the Windows worker binaries are not built.
+    runs-on: ${{ vars.WINDOWS_RUNS_ON }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
