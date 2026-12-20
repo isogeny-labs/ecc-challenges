@@ -155,3 +155,14 @@ class Scan(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SequenceGuard(unittest.TestCase):
+    def test_self_hosted_sequence_is_unguarded_in_a_public_repository(self):
+        self.assertEqual(
+            mod.classify("[self-hosted, Linux, X64, kata-kvm]", public=True),
+            "unguarded")
+
+    def test_self_hosted_sequence_is_fine_in_a_private_repository(self):
+        self.assertEqual(
+            mod.classify("[self-hosted, Linux, X64, kata-kvm]"), "ok")

@@ -95,7 +95,13 @@ def classify(value: str, public: bool = False,
 
     items = flow_items(value)
     if items is not None:
-        return "bare" if any(HOSTED.fullmatch(i) for i in items) else "ok"
+        if any(HOSTED.fullmatch(i) for i in items):
+            return "bare"
+        # A self-hosted label list carries no guard of its own, so in a public
+        # repository a fork's pull request reaches it.
+        if public and any(SELF_HOSTED.search(i) for i in items):
+            return "unguarded"
+        return "ok"
 
     if "${{" in value:
         if not HOSTED.search(value):

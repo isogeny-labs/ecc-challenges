@@ -1,0 +1,15 @@
+# Paths the runner-label gate reports but does not fail on.
+# Each line is a workflow path, with the reason above it.
+#
+# sandbox-runtime-validation.yml pins a job to the kata-kvm self-hosted fleet
+# with a label list, which carries no fork guard, so in this public repository
+# a fork's pull request can reach it. The exposure predates the runner policy
+# and removing it means deciding what that job should do for a fork, which is
+# the owner's call, not a CI change.
+.github/workflows/sandbox-runtime-validation.yml
+#
+# worker-platforms.yml builds the worker for macOS, Windows and ARM from
+# `runs-on: ${{ matrix.os }}` matrices. No self-hosted runner of those
+# platforms exists in the organization, so these stay on GitHub-hosted
+# runners rather than stop building those binaries.
+.github/workflows/worker-platforms.yml
