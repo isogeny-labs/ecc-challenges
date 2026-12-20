@@ -10,7 +10,7 @@ defaults:
     working-directory: pool
 jobs:
   stark:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNS_ON || 'wrx90' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -27,7 +27,7 @@ jobs:
           path: pool/stark/target/release/eccstark
   python:
     needs: stark
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNS_ON || 'wrx90' }}
     strategy:
       matrix:
         python: ["3.11", "3.12", "3.13"]

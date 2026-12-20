@@ -82,7 +82,7 @@ jobs:
   build-cpu:
     if: ${{ !inputs.source_image }}
     needs: validate-cpu
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.RUNS_ON || 'wrx90' }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
