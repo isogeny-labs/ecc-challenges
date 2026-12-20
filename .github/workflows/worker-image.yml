@@ -82,7 +82,7 @@ jobs:
   build-cpu:
     if: ${{ !inputs.source_image }}
     needs: validate-cpu
-    runs-on: ubuntu-22.04
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.RUNS_ON || 'wrx90') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
