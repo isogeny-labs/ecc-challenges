@@ -65,9 +65,10 @@ def test_each_document_renders_without_a_database(slug):
 
 @pytest.mark.parametrize("path,status", [
     ("/", 200), ("/status", 200), ("/pollard-rho", 200), ("/docs", 200),
-    ("/docs/contributing", 200), ("/help", 200), ("/challenges/eccp-131", 200),
+    ("/help", 200), ("/leaderboard", 200),
     ("/results/ecc2k-95", 200), ("/dashboard", 401), ("/missing-page", 404),
-])
+] + [(f"/docs/{slug}", 200) for slug in sorted(DOCUMENTS)]
+  + [(f"/challenges/{challenge.id}", 200) for challenge in CHALLENGES])
 def test_tag_manager_is_rendered_with_a_matching_csp_nonce(path, status):
     with TestClient(application(), base_url="https://ecc-challenges.com") as client:
         response = client.get(path)
@@ -84,7 +85,7 @@ def test_tag_manager_is_rendered_with_a_matching_csp_nonce(path, status):
     assert response.text.index("<!-- Google Tag Manager -->") < response.text.index("<title>")
     assert response.text.split("<body>", 1)[1].lstrip().startswith(
         '<!-- Google Tag Manager (noscript) -->\n  <noscript><iframe '
-        'src="https://www.googletagmanager.com/ns.html?id=GTM-KTWXXVPF"\n'
+        'src="https://www.googletagmanager.com/ns.html?id=GTM-KTWXXVPF" referrerpolicy="no-referrer"\n'
         '  height="0" width="0" style="display:none;visibility:hidden">')
     for name in ("script-src", "img-src", "connect-src", "frame-src"):
         assert "https://www.googletagmanager.com" in directives[name].split()
@@ -205,3 +206,29 @@ def test_progress_is_a_valid_accessible_number():
     assert re.fullmatch(r"\d+(\.\d+)?", bar["aria-valuenow"])
     assert Decimal(bar["aria-valuenow"]) > 0
     assert bar["aria-valuetext"].endswith("% of expected work")
+
+
+@pytest.mark.parametrize("path", ["/", "/status"])
+def test_missing_live_figures_do_not_imply_availability(path):
+    with TestClient(application(db=UnavailableDB()), base_url="https://ecc-challenges.com") as client:
+        response = client.get(path)
+    assert response.status_code == 200
+    html = response.text
+    assert "<dt>Open challenges</dt><dd>—" in html
+    assert "Live count unavailable" in html
+    assert "Not open yet" not in html
+    assert html.count(">Status unavailable</a>") == 14
+    assert 'aria-labelledby="catalogue-title"' in html
+    assert 'id="catalogue-title"' in html
+    if path == "/":
+        assert "Live figures are unavailable" in html
+    else:
+        assert "Update time unavailable." in html
+        assert "unavailable UTC" not in html
+
+
+def test_home_dates_the_displayed_snapshot():
+    with TestClient(application(), base_url="https://ecc-challenges.com") as client:
+        html = client.get("/").text
+    assert re.search(r'Project figures as of <time datetime="[^"]+">[\d :-]+ UTC</time>', html)
+    assert "Live count unavailable" not in html

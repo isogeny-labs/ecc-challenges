@@ -6,12 +6,6 @@
 <p class="lead">Contributors ranked by the estimated curve operations their workers have reported. The overall table counts every open challenge; the per-challenge tables show who is advancing each curve. Only contributors who chose to be listed appear by name.</p>
 {% if not board %}
 <div class="panel alert"><p>The leaderboard is unavailable right now. Live totals are on the <a href="/status">status page</a>.</p></div>
-{% for id in open_ids %}
-<section class="challenge-board" id="challenge-{{ id }}">
-  <h2>{{ names[id] }}</h2>
-  <p class="muted">Rankings are unavailable right now.</p>
-</section>
-{% endfor %}
 {% else %}
 <dl class="stats" aria-label="Totals">
   <div class="stat"><dt>Listed contributors</dt><dd>{{ "{:,}".format(board.named_total) }}<small>{% if board.hidden.accounts %}and {{ "{:,}".format(board.hidden.accounts) }} not listed{% else %}everyone with work so far{% endif %}</small></dd></div>

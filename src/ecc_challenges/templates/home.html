@@ -1,12 +1,13 @@
 {% extends "base.html" %}
 {% import "_work.html" as work %}
 {% import "_names.html" as names %}
-{% block title %}ECC Challenges · A distributed search on the Certicom curves{% endblock %}
+{% block title %}ECC Challenges · The Certicom collection{% endblock %}
+{% block description %}The 24 Certicom elliptic-curve challenges, their published results and the current project status.{% endblock %}
 {% block content %}
 <section class="hero">
   <div>
-    <h1>Join the search on the Certicom curves</h1>
-    <p class="lead">{% if multicurve_enabled %}Contribute CPU or GPU time to a public Pollard rho search.{% else %}Contribute NVIDIA GPU time to the public ECC2K-130 search.{% endif %} Certicom published 24 elliptic-curve discrete logarithm challenges, from 79 to 359 bits. Its 2009 update lists ten as solved.</p>
+    <h1>The Certicom curve challenges</h1>
+    <p class="lead">Certicom’s <a href="{{ catalog_source }}">2009 report</a> lists ten of its 24 elliptic-curve challenges as solved. The <a href="#campaigns">catalogue</a> pairs published results with the project’s latest figures.</p>
     <div class="actions">
       <a class="button" href="{% if signed_in %}/dashboard{% else %}/auth/github{% endif %}">{% if signed_in %}Open your dashboard{% else %}Sign in with GitHub{% endif %}</a>
       <a class="button ghost" href="#how">Choose your setup</a>
@@ -14,8 +15,8 @@
     <p class="note hero-help"><a href="/docs/agents">Set up with a coding agent</a> or <a href="/status">view live status</a>.</p>
   </div>
   <figure class="figure">
-    {% include "_curve.html" %}
-    <figcaption>Point addition: the line through P and Q meets the curve once more; reflect it to get P + Q. The discrete logarithm problem asks how many copies of a base point add up to a given target.</figcaption>
+    <div class="plate">{% include "_curve.html" %}</div>
+    <figcaption><strong>Point addition on an elliptic curve.</strong> This illustration uses real numbers. The challenges use finite fields.</figcaption>
   </figure>
 </section>
 
@@ -25,12 +26,22 @@
 {% set flagship = (k130_row.including_historical or k130_row) if k130_row else none %}
 {% set unsolved = challenges|rejectattr("solved_in_2009")|list|length %}
 {% set accepting = open_rows|rejectattr("solved_in_2009")|list|length %}
-<dl class="stats" aria-label="Current figures">
-  <div class="stat"><dt>Open challenges</dt><dd>{{ accepting if snapshot else unsolved }}<small>{% if snapshot and accepting < unsolved %}of {{ unsolved }} unsolved; {% endif %}{{ 24 - unsolved }} of 24 were solved by 2004</small></dd></div>
+<dl class="stats" aria-label="Project figures">
+  <div class="stat"><dt>Open challenges</dt><dd>{{ accepting if snapshot else "—" }}
+    <small>{% if snapshot %}of {{ unsolved }} unsolved challenges{% else %}Live count unavailable{% endif %}</small></dd></div>
   <div class="stat progress-summary"><dt>ECC2K-130 progress</dt><dd>{{ work.summary(k130_row) }}</dd></div>
   <div class="stat"><dt>Archived points</dt><dd>{% if snapshot %}{{ "{:,}".format(snapshot.total_archived_points + imported) }}{% else %}—{% endif %}<small>{% if imported %}incl. {{ "{:,}".format(imported) }} from the earlier run{% else %}distinguished points stored{% endif %}</small></dd></div>
   <div class="stat"><dt>Active runs</dt><dd>{% if snapshot %}{{ "{:,}".format(open_rows|sum(attribute="recent_runs_24h")) }}{% else %}—{% endif %}<small>seen in the last 24 hours</small></dd></div>
 </dl>
+<p class="snapshot-note">
+  {% if snapshot and snapshot.as_of %}
+    Project figures as of <time datetime="{{ snapshot.as_of }}">{{ snapshot.as_of[:16].replace("T", " ") }} UTC</time>.
+  {% elif not snapshot %}
+    Live figures are unavailable. The catalogue still shows the published results.
+  {% else %}
+    The update time for these figures is unavailable.
+  {% endif %}
+</p>
 
 <section class="section" id="how">
   <div class="section-head"><h2>How to take part</h2><p class="muted">{% if multicurve_enabled %}Choose the setup for your machine.{% else %}About ten minutes if Docker and the NVIDIA Container Toolkit are already installed.{% endif %}</p></div>
@@ -70,13 +81,13 @@
 </section>
 
 <section class="section" id="campaigns">
-  <div class="section-head"><h2>The 24 challenges</h2><p class="muted">Names, sizes and expected work are from <a href="{{ catalog_source }}">Certicom's {{ catalog_date|longdate }} document</a>. Work so far is estimated from stored points.</p></div>
+  <div class="section-head"><h2 id="catalogue-title">The 24 challenges</h2><p class="muted">Names, sizes and expected work are from <a href="{{ catalog_source }}">Certicom's {{ catalog_date|longdate }} document</a>. Work so far is estimated from stored points.</p></div>
   {{ names.key() }}
-  <div class="table-wrap" tabindex="0"><table class="challenge-status">
+  <div class="table-wrap" role="region" aria-labelledby="catalogue-title" tabindex="0"><table class="challenge-status">
     <thead><tr><th>Challenge</th><th class="num">Bits</th><th>Level</th><th class="num">Expected ops</th><th class="num">Work so far</th><th>Status</th></tr></thead>
     {% for solved, group in challenges|sort(attribute="family_order")|sort(attribute="field_bits")|groupby("solved_in_2009") %}
     <tbody class="{{ 'solved' if solved else 'open' }}">
-    <tr><th scope="rowgroup" colspan="6">{% if solved %}Solved<small>{{ group|length }} challenges, closed between 1997 and 2004</small>{% else %}Open<small>{{ group|length }} unsolved challenges, smallest first</small>{% endif %}</th></tr>
+    <tr><th scope="rowgroup" colspan="6">{% if solved %}Solved<small>{{ group|length }} challenges, closed between 1997 and 2004</small>{% else %}Unsolved<small>{{ group|length }} challenges, smallest first</small>{% endif %}</th></tr>
     {% for bits, sized in group|groupby("field_bits") %}
     {{ names.size_row(bits, sized|map(attribute="id")|map("upper")|map("replace", "ECCP-", "ECCp-")|list, 6) }}
     {% for challenge in sized %}
@@ -89,7 +100,7 @@
         <td>{{ level_labels[challenge.level] }}</td>
         <td class="num">{{ work.expected(challenge) }}</td>
         <td class="num">{% if solved %}{{ work.solved(challenge) }}{% else %}{{ work.done(row) }}{% endif %}</td>
-        <td>{% if solved %}{{ work.solved_status(challenge, challenge.public().name) }}{% elif is_open %}<a class="tag open" href="/challenges/{{ challenge.id }}">Accepting work</a>{% else %}<a class="tag" href="/challenges/{{ challenge.id }}">Not open yet</a>{% endif %}</td>
+        <td>{% if solved %}{{ work.solved_status(challenge, challenge.public().name) }}{% elif is_open %}<a class="tag open" href="/challenges/{{ challenge.id }}">Accepting work</a>{% else %}<a class="tag" href="/challenges/{{ challenge.id }}">{{ "Not open yet" if snapshot else "Status unavailable" }}</a>{% endif %}</td>
       </tr>
     {% endfor %}
     {% endfor %}

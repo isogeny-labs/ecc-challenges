@@ -51,6 +51,29 @@ jobs:
       - run: python -m pip install '.[test]'
       - run: python -m pytest -q
 
+  frontend:
+    name: public pages
+    if: ${{ ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ${{ vars.MACOS_RUNS_ON || 'isogeny-mac' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The self-hosted Mac's tool cache is outside the runner user's writable
+      # paths. Use its installed Python and Node for this isolated browser job.
+      - name: Prepare frontend tools
+        run: |
+          /Library/Frameworks/Python.framework/Versions/3.13/bin/python3 -m venv "$RUNNER_TEMP/ecc-frontend-venv"
+          echo "$RUNNER_TEMP/ecc-frontend-venv/bin" >> "$GITHUB_PATH"
+          /opt/homebrew/bin/node --version
+      - run: python -m pip install '.[test]'
+      - name: Browser layout, accessibility, navigation and analytics checks
+        run: |
+          npm ci --prefix frontend-qa --ignore-scripts --no-audit --no-fund
+          frontend-qa/node_modules/.bin/playwright install --only-shell chromium
+          npm test --prefix frontend-qa
+
   templates:
     if: ${{ ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ${{ vars.RUNS_ON || 'wrx90' }}
@@ -99,6 +122,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install deploy validation tools
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/kubectl" https://dl.k8s.io/release/v1.34.0/bin/linux/amd64/kubectl
+          printf '%s  %s\n' 'cfda68cba5848bc3b6c6135ae2f20ba2c78de20059f68789c090166d6abc3e2c' "$RUNNER_TEMP/kubectl" | sha256sum -c
+          chmod +x "$RUNNER_TEMP/kubectl"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends shellcheck
       - name: Install kubeconform
         run: |
           curl -sSLo /tmp/kubeconform.tgz https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz
@@ -109,19 +140,21 @@ jobs:
   check:
     name: check
     if: ${{ (always()) && ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) }}
-    needs: [integration, templates, images, cpu-arm64-image, deploy]
+    needs: [integration, frontend, templates, images, cpu-arm64-image, deploy]
     runs-on: ${{ vars.RUNS_ON || 'wrx90' }}
     timeout-minutes: 5
     steps:
       - name: Require every CI job to pass
         env:
           INTEGRATION_RESULT: ${{ needs.integration.result }}
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
           TEMPLATES_RESULT: ${{ needs.templates.result }}
           IMAGES_RESULT: ${{ needs.images.result }}
           ARM64_RESULT: ${{ needs.cpu-arm64-image.result }}
           DEPLOY_RESULT: ${{ needs.deploy.result }}
         run: |
           test "$INTEGRATION_RESULT" = success
+          test "$FRONTEND_RESULT" = success
           test "$TEMPLATES_RESULT" = success
           test "$IMAGES_RESULT" = success
           test "$ARM64_RESULT" = success

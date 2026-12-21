@@ -9,7 +9,13 @@
   function show(stale = false) {
     const parsed = Date.parse(last);
     const old = !Number.isFinite(parsed) || Date.now() - parsed > 180000;
-    message.textContent = `${stale || old ? 'Updates unavailable; showing saved figures. ' : ''}Last updated ${Number.isFinite(parsed) ? new Date(parsed).toISOString().replace('T', ' ').slice(0, 19) + ' UTC' : 'unavailable'}.`;
+    if (!Number.isFinite(parsed)) {
+      message.textContent = 'Update time unavailable.';
+    } else {
+      const stamp = new Date(parsed).toISOString().replace('T', ' ').slice(0, 19);
+      const notice = stale ? 'Refresh failed. ' : old ? 'Figures may be out of date. ' : '';
+      message.textContent = notice + 'Last updated ' + stamp + ' UTC.';
+    }
     message.classList.toggle('pending', stale || old);
   }
   async function refresh() {
