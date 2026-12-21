@@ -74,14 +74,15 @@ __global__ void walk_kernel(const Job* job, State* states, int* errors) {
 
 #ifdef __CUDACC__
 // Lanes per thread for the specialised kernels (one shared inversion each).
-constexpr int FAST_CUDA_LANES = 4;
-template <class FD>
+// K=4 is the portable default; ECC_FAST_LANES may raise it to 8 or 16 on
+// cards with register and local-memory headroom, amortising the inversion
+// over more lanes (the vendored ECC2K-130 client runs 16).
+template <class FD, int K>
 __global__ void fast_kernel(const typename FD::C* ctx, const f131::Entry<FD>* table,
                             const f131::Params* params, f131::Lane<FD>* lanes,
                             std::uint32_t total, std::uint32_t steps) {
     const std::uint32_t thread = blockIdx.x * blockDim.x + threadIdx.x;
-    f131::gpu_chunk<FD, FAST_CUDA_LANES>(*ctx, table, *params, lanes, total,
-                                         thread * FAST_CUDA_LANES, steps);
+    f131::gpu_chunk<FD, K>(*ctx, table, *params, lanes, total, thread * K, steps);
 }
 #endif
 
@@ -324,7 +325,17 @@ void run_cuda_fast_field(const Job& job, const JobExt& ext, std::vector<State>& 
     int count = 0;
     cuda_check(cudaGetDeviceCount(&count), "CUDA device discovery");
     require(count > 0, "no CUDA device is available");
-    cuda_check(cudaDeviceSetLimit(cudaLimitStackSize, 8192), "CUDA stack limit");
+    // Lanes per thread: the compiled instantiations are 4, 8 and 16; the
+    // default is the smallest, so behaviour only changes when an operator
+    // asks for more. A larger K needs more per-thread stack for the lane
+    // array and the prefix-product chain.
+    int k = 4;
+    if (const char* value = std::getenv("ECC_FAST_LANES")) {
+        const int requested = std::atoi(value);
+        if (requested == 8 || requested == 16) k = requested;
+    }
+    cuda_check(cudaDeviceSetLimit(cudaLimitStackSize, k >= 16 ? 32768 : 8192),
+               "CUDA stack limit");
     DeviceBuffer<typename FD::C> device_ctx(1);
     DeviceBuffer<f131::Entry<FD>> device_table(walk.table.size());
     DeviceBuffer<f131::Params> device_params(1);
@@ -338,14 +349,23 @@ void run_cuda_fast_field(const Job& job, const JobExt& ext, std::vector<State>& 
                           cudaMemcpyHostToDevice), "copy parameters to CUDA");
     cuda_check(cudaMemcpy(device_lanes.ptr, lanes.data(), lanes.size() * sizeof(lanes[0]),
                           cudaMemcpyHostToDevice), "copy lanes to CUDA");
-    const std::uint32_t threads = (job.lanes + FAST_CUDA_LANES - 1) / FAST_CUDA_LANES;
+    const std::uint32_t threads = (job.lanes + k - 1) / k;
     // Launches are stream-ordered; a long round is split only so that one
     // kernel never runs long enough to trip a display watchdog.
     for (std::uint32_t done = 0; done < job.steps_per_round;) {
         const std::uint32_t steps = std::min<std::uint32_t>(1024, job.steps_per_round - done);
-        fast_kernel<FD><<<(threads + 127) / 128, 128>>>(
-            device_ctx.ptr, device_table.ptr, device_params.ptr, device_lanes.ptr,
-            job.lanes, steps);
+        if (k == 16)
+            fast_kernel<FD, 16><<<(threads + 127) / 128, 128>>>(
+                device_ctx.ptr, device_table.ptr, device_params.ptr, device_lanes.ptr,
+                job.lanes, steps);
+        else if (k == 8)
+            fast_kernel<FD, 8><<<(threads + 127) / 128, 128>>>(
+                device_ctx.ptr, device_table.ptr, device_params.ptr, device_lanes.ptr,
+                job.lanes, steps);
+        else
+            fast_kernel<FD, 4><<<(threads + 127) / 128, 128>>>(
+                device_ctx.ptr, device_table.ptr, device_params.ptr, device_lanes.ptr,
+                job.lanes, steps);
         cuda_check(cudaGetLastError(), "CUDA fast walk launch");
         done += steps;
     }
@@ -363,8 +383,10 @@ bool run_cuda_fast(const Job& job, const JobExt& ext, std::vector<State>& states
     if (!f131::fast_curve(job.kind, job.field_bits, job.modulus)) return false;
     if (job.kind)
         run_cuda_fast_field<f131::BinaryField<true>>(job, ext, states, errors);
-    else
+    else if (job.field_bits <= 131)
         run_cuda_fast_field<f131::PrimeField<std::uint32_t, 5>>(job, ext, states, errors);
+    else
+        run_cuda_fast_field<f131::PrimeField<std::uint64_t, 6>>(job, ext, states, errors);
     return true;
 }
 #endif

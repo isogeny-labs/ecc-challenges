@@ -30,10 +30,12 @@ inline bool is_f2_131(const UInt384& modulus, std::uint32_t kind, std::uint32_t 
     return kind == 1 && bits == 131 && equal(modulus, f);
 }
 inline bool prime_fits(std::uint32_t kind, std::uint32_t bits) {
-    return kind == 0 && bits >= 2 && bits <= 131;
+    // Montgomery containers: 3x64 or 5x32 limbs up to 131 bits, 6x64 limbs
+    // (p < 2^383) up to 359. Dispatchers pick the container by field size.
+    return kind == 0 && bits >= 2 && bits <= 359;
 }
 // Curves the specialised arithmetic handles: GF(2^131) with the Certicom
-// pentanomial, and prime fields up to 131 bits.
+// pentanomial, and prime fields up to 359 bits.
 inline bool fast_curve(std::uint32_t kind, std::uint32_t bits, const UInt384& modulus) {
     return is_f2_131(modulus, kind, bits) || prime_fits(kind, bits);
 }
@@ -60,9 +62,9 @@ template <typename W, int N> inline UInt384 to_u384(const Num<W, N>& x) {
     }
     return r;
 }
-inline UInt384 words_to_u384(const std::uint64_t w[3]) {
+inline UInt384 words_to_u384(const std::uint64_t w[], int count) {
     UInt384 r{};
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < count; ++i) {
         r.w[2 * i] = std::uint32_t(w[i]);
         r.w[2 * i + 1] = std::uint32_t(w[i] >> 32);
     }
@@ -119,9 +121,10 @@ template <typename W, int N> struct Host<PrimeField<W, N>> {
         return mont_mul(from_u384<W, N>(x), c.r2, c.p, c.pinv);
     }
     static UInt384 field_out(const Num<W, N>& x, const PrimeCtx<W, N>& c) {
-        std::uint64_t w[3];
+        enum { OUT_WORDS = (N * sizeof(W) + 7) / 8 };
+        std::uint64_t w[OUT_WORDS];
         FD::canon(x, c, w);
-        return words_to_u384(w);
+        return words_to_u384(w, OUT_WORDS);
     }
     static Num<W, N> scalar_in(const UInt384& x) { return from_u384<W, N>(x); }
     static UInt384 scalar_out(const Num<W, N>& x) { return to_u384(x); }
@@ -281,8 +284,12 @@ inline bool run_cpu_fast_job(const Job& job, std::uint32_t walk, std::uint32_t a
                          errors, job.steps_per_round, threads);
         }
     } else {
-        run_cpu_fast(prepare<PrimeField<std::uint64_t, 3>>(job, walk, anchor_log2, dp_shift, escape),
-                     states, errors, job.steps_per_round, threads);
+        if (job.field_bits <= 131)
+            run_cpu_fast(prepare<PrimeField<std::uint64_t, 3>>(job, walk, anchor_log2, dp_shift, escape),
+                         states, errors, job.steps_per_round, threads);
+        else
+            run_cpu_fast(prepare<PrimeField<std::uint64_t, 6>>(job, walk, anchor_log2, dp_shift, escape),
+                         states, errors, job.steps_per_round, threads);
     }
     return true;
 }
@@ -400,6 +407,29 @@ inline void self_test() {
             }
             field_self_test<PrimeField<std::uint64_t, 3>>(s, reference, rng);
             field_self_test<PrimeField<std::uint32_t, 5>>(s, reference, rng);
+        }
+    }
+    {
+        // Wide prime fields against the 6x64-limb Montgomery container:
+        // the ECCp-239 and ECCp-359 moduli from the challenge registry.
+        const std::uint32_t wide[2][12] = {
+            {0xd892085dU, 0xd75ffabdU, 0xa9017dbeU, 0xcdbbf5b6U, 0x31e4960aU,
+             0xcdaf8982U, 0x4c973a86U, 0x00007cfbU, 0U, 0U, 0U, 0U},
+            {0x908ba969U, 0x903f1643U, 0x9d58685cU, 0x21f32a19U, 0x0e394237U,
+             0x9cdf219bU, 0x544f8cb6U, 0x32ab225fU, 0xfe2a55a0U, 0x5d2b2000U,
+             0xd8420df5U, 0x00000058U},
+        };
+        const int wide_bits[2] = {239, 359};
+        for (int which = 0; which < 2; ++which) {
+            CurveSpec s{};
+            s.kind = 0; s.field_bits = wide_bits[which];
+            for (int i = 0; i < 12; ++i) s.modulus.w[i] = wide[which][i];
+            s.a = small(3); s.b = small(7);
+            s.n = s.modulus;
+            Job reference{};
+            reference.kind = 0; reference.field_bits = s.field_bits;
+            reference.modulus = s.modulus;
+            field_self_test<PrimeField<std::uint64_t, 6>>(s, reference, rng);
         }
     }
 }

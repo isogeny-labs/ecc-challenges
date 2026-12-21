@@ -234,6 +234,19 @@ HD inline void words(N5 a, ECC_THREAD u64 out[3]) {
     out[1] = u64(a.v[2]) | (u64(a.v[3]) << 32);
     out[2] = u64(a.v[4]);
 }
+// The canonical value of any limb container as little-endian 64-bit words.
+// The caller supplies ceil(N*sizeof(W)/8) words; the final word may carry
+// unused high bits, which are always zero for u32 containers.
+template <typename W, int N>
+HD inline void words_any(const Num<W, N>& a, ECC_THREAD u64 out[]) {
+    if (sizeof(W) == 8) {
+        for (int i = 0; i < N; ++i) out[i] = a.v[i];
+    } else {
+        for (int i = 0; i < N / 2; ++i)
+            out[i] = u64(a.v[2 * i]) | (u64(a.v[2 * i + 1]) << 32);
+        if (N & 1) out[N / 2] = u64(a.v[N - 1]);
+    }
+}
 
 // --------------------------------------------------------- prime fields
 // Montgomery multiplication (CIOS), R = 2^(w N). Needs p odd, p < 2^(wN-1).
@@ -346,8 +359,8 @@ template <typename W, int N> struct PrimeField {
         }
         return r;
     }
-    static HD void canon(E x, C c, ECC_THREAD u64 out[3]) {
-        words(mont_redc(x, c.p, c.pinv), out);
+    static HD void canon(E x, C c, ECC_THREAD u64* out) {
+        words_any(mont_redc(x, c.p, c.pinv), out);
     }
     // -y in the field, for the negation map: -(x, y) = (x, -y).
     static HD E neg_y(E x, E y, C c) { (void)x; return mod_neg(y, c.p); }
@@ -414,20 +427,38 @@ HD inline u64 spread32(u32 x) {
 }
 template <bool SOFT>
 HD inline void clmul64(u64 a, u64 b, ECC_THREAD u64& lo, ECC_THREAD u64& hi) {
-#if defined(F131_PMULL) || defined(F131_PCLMUL)
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+    // GPUs have no PMULL/PCLMUL, but sm_80 and newer issue a 64x64 carry-less
+    // product as two clmad instructions on the FP64 pipe. That pipe is idle
+    // while the integer pipe carries the walk, so the move pays (the vendored
+    // ECC2K-130 client measures the same trade). Turing (sm_75) has no
+    // carry-less multiplier and keeps the software product.
+    asm("clmad.lo.u64 %0, %1, %2, 0;" : "=l"(lo) : "l"(a), "l"(b));
+    asm("clmad.hi.u64 %0, %1, %2, 0;" : "=l"(hi) : "l"(a), "l"(b));
+#elif defined(F131_PMULL) || defined(F131_PCLMUL)
     if (!SOFT && hardware_clmul_available()) {
         hardware_clmul(a, b, lo, hi);
         return;
     }
-#endif
     clmul64_soft(a, b, lo, hi);
+#else
+    clmul64_soft(a, b, lo, hi);
+#endif
 }
 template <bool SOFT> HD inline void square64(u64 a, ECC_THREAD u64& lo, ECC_THREAD u64& hi) {
-#if defined(F131_PMULL) || defined(F131_PCLMUL)
+    // In characteristic two, squaring is the carry-less self-product: the
+    // cross terms cancel in pairs and a_i^2 = a_i, leaving the bit spread.
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+    asm("clmad.lo.u64 %0, %1, %1, 0;" : "=l"(lo) : "l"(a));
+    asm("clmad.hi.u64 %0, %1, %1, 0;" : "=l"(hi) : "l"(a));
+#elif defined(F131_PMULL) || defined(F131_PCLMUL)
     if (!SOFT) { clmul64<false>(a, a, lo, hi); return; }
-#endif
     lo = spread32(u32(a));
     hi = spread32(u32(a >> 32));
+#else
+    lo = spread32(u32(a));
+    hi = spread32(u32(a >> 32));
+#endif
 }
 
 // Reduce c0..c4 (degree <= 260) modulo t^131 + t^13 + t^2 + t + 1.
@@ -516,7 +547,7 @@ template <bool SOFT> struct BinaryField {
     static HD E zero() { return num_zero<u64, 3>(); }
     static HD bool is_zero(E x) { return num_is_zero(x); }
     static HD bool eq(E x, E y) { return num_eq(x, y); }
-    static HD void canon(E x, C, ECC_THREAD u64 out[3]) { words(x, out); }
+    static HD void canon(E x, C, ECC_THREAD u64* out) { words(x, out); }
     // -(x, y) = (x, x + y).
     static HD E neg_y(E x, E y, C) { return xor3(x, y); }
     static HD bool y_is_upper(E x, E y, C) { return num_less(xor3(x, y), y); }
@@ -595,12 +626,13 @@ HD inline bool x_distinguished(u64 w0, u64 w1, u32 shift, u32 dp_bits) {
 // exactly walk_lane's digest test; v3 and v4 read bits of x.
 template <class FD>
 HD inline void classify(ECC_THREAD Lane<FD>& L, typename FD::C c, Params prm) {
-    u64 xw[3];
+    // Up to 384-bit fields: six 64-bit words per coordinate, 90 encoded bytes.
+    u64 xw[6];
     FD::canon(L.x, c, xw);
     if (prm.walk == WALK_V2) {
-        u64 yw[3];
+        u64 yw[6];
         FD::canon(L.y, c, yw);
-        std::uint8_t encoded[34];
+        std::uint8_t encoded[90];
         std::uint8_t digest[32];
         put_be(xw, prm.field_bytes, encoded);
         put_be(yw, prm.field_bytes, encoded + prm.field_bytes);
