@@ -16,7 +16,7 @@ Read AGENTS.md and the public page templates before editing. Follow a visitor th
 
 ## Verify
 
-With Python 3.12 and Node 24 available, run from the repository root:
+With Python 3.12 or newer and Node 22 or newer available, run from the repository root:
 
 ```sh
 python -m pip install '.[test]'
