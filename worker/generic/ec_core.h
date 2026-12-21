@@ -227,9 +227,10 @@ HD inline std::uint64_t clmul32_ref(std::uint32_t x, std::uint32_t y) {
 }
 HD inline void clmul64_ref(std::uint64_t a, std::uint64_t b,
                            std::uint64_t& lo, std::uint64_t& hi) {
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800 && CUDA_VERSION >= 130300
     // sm_80 and newer issue a 64x64 carry-less product as two clmad
-    // instructions; see the same trade in fast131.h.
+    // instructions; see the same trade in fast131.h. clmad needs toolkit
+    // 13.3 or newer.
     asm("clmad.lo.u64 %0, %1, %2, 0;" : "=l"(lo) : "l"(a), "l"(b));
     asm("clmad.hi.u64 %0, %1, %2, 0;" : "=l"(hi) : "l"(a), "l"(b));
 #else
@@ -245,8 +246,24 @@ HD inline void clmul64_ref(std::uint64_t a, std::uint64_t b,
 // Schoolbook carry-less product plus a bit-serial polynomial reduction,
 // replacing a bit-serial loop that costs one xtime per multiplier bit.
 // Fields up to 359 bits fit in six 64-bit words; the product in twelve.
+//
+// Measured on Blackwell (4096 lanes, v2 walk, interleaved A/B): the
+// bit-serial loop beats the schoolbook product on CUDA by about 10% — the
+// reduction loop diverges inside a warp, and with clmad the product itself
+// is cheap next to that loop overhead. On CPU and Metal the schoolbook
+// product is 1.3-1.5x faster than the xtime loop. So the choice is per
+// backend, not per field.
 HD inline UInt384 binary_multiply(UInt384 a, ECC_IN(UInt384) b,
                                    const ECC_JOB Job& job) {
+#if defined(__CUDA_ARCH__)
+    UInt384 r{};
+    const int limit = bit_length(b);
+    for (int i = 0; i < limit; ++i) {
+        if (bit(b, i)) r = xor_value(r, a);
+        a = binary_xtime(a, job);
+    }
+    return r;
+#else
     const UInt384 f = load(job.modulus);
     std::uint64_t aw[6], bw[6], fw[6];
     for (int i = 0; i < 6; ++i) {
@@ -289,6 +306,7 @@ HD inline UInt384 binary_multiply(UInt384 a, ECC_IN(UInt384) b,
         r.w[2 * i + 1] = std::uint32_t(p[i] >> 32);
     }
     return r;
+#endif
 }
 HD inline UInt384 binary_xpower(UInt384 a, int power, const ECC_JOB Job& job) {
     for (int i = 0; i < power; ++i) a = binary_xtime(a, job);

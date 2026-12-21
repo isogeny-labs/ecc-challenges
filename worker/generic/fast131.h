@@ -427,12 +427,12 @@ HD inline u64 spread32(u32 x) {
 }
 template <bool SOFT>
 HD inline void clmul64(u64 a, u64 b, ECC_THREAD u64& lo, ECC_THREAD u64& hi) {
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800 && CUDA_VERSION >= 130300
     // GPUs have no PMULL/PCLMUL, but sm_80 and newer issue a 64x64 carry-less
     // product as two clmad instructions on the FP64 pipe. That pipe is idle
     // while the integer pipe carries the walk, so the move pays (the vendored
-    // ECC2K-130 client measures the same trade). Turing (sm_75) has no
-    // carry-less multiplier and keeps the software product.
+    // ECC2K-130 client measures the same trade). clmad needs toolkit 13.3 or
+    // newer; Turing (sm_75) and older toolkits keep the software product.
     asm("clmad.lo.u64 %0, %1, %2, 0;" : "=l"(lo) : "l"(a), "l"(b));
     asm("clmad.hi.u64 %0, %1, %2, 0;" : "=l"(hi) : "l"(a), "l"(b));
 #elif defined(F131_PMULL) || defined(F131_PCLMUL)
@@ -448,7 +448,7 @@ HD inline void clmul64(u64 a, u64 b, ECC_THREAD u64& lo, ECC_THREAD u64& hi) {
 template <bool SOFT> HD inline void square64(u64 a, ECC_THREAD u64& lo, ECC_THREAD u64& hi) {
     // In characteristic two, squaring is the carry-less self-product: the
     // cross terms cancel in pairs and a_i^2 = a_i, leaving the bit spread.
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800 && CUDA_VERSION >= 130300
     asm("clmad.lo.u64 %0, %1, %1, 0;" : "=l"(lo) : "l"(a));
     asm("clmad.hi.u64 %0, %1, %1, 0;" : "=l"(hi) : "l"(a));
 #elif defined(F131_PMULL) || defined(F131_PCLMUL)
