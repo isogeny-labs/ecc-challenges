@@ -2,11 +2,12 @@
 {% macro expected(challenge) -%}
 {{ (challenge.estimated_operations_log2 if challenge.estimated_operations_log2 is defined else challenge.estimated_operations_2009_log2)|pow2(1, "Certicom 2009: " ~ challenge.estimated_operations_2009) }}
 {%- endmacro %}
-{# All work on the curve, the imported ECC2K-130 run included. #}
+{# All work on the curve, the imported ECC2K-130 run included. One figure: the
+   imported points walk the same function and count toward the same collision. #}
 {% macro done(row) -%}
 {% set est = (row.including_historical or row) if row else none %}
 {% if est and est.estimated_work_log2 is defined and est.estimated_work_log2 is not none -%}
-<span class="work"><span class="pct progress-primary">{{ est.expected_work_percent|percent }}</span><span class="bar mini" role="img" aria-label="{{ est.expected_work_percent|percent }} of the expected work"><span style="width:{{ [est.expected_work_percent, 100]|min }}%"></span></span></span>{% if row.including_historical %}<small class="work-detail">Including imported points</small><small class="work-detail progress-public">{{ row.expected_work_percent|percent }} public uploads only</small>{% endif %}<small class="work-detail">{{ est.estimated_work_log2|pow2 }} operations</small>
+<span class="work"><span class="pct progress-primary">{{ est.expected_work_percent|percent }}</span><span class="bar mini" role="img" aria-label="{{ est.expected_work_percent|percent }} of the expected work"><span style="width:{{ [est.expected_work_percent, 100]|min }}%"></span></span></span><small class="work-detail">{{ est.estimated_work_log2|pow2 }} operations</small>
 {%- elif est and est.expected_work_percent is defined and est.expected_work_percent is not none -%}<span class="faint">none yet</span>
 {%- else -%}—{%- endif %}
 {%- endmacro %}
@@ -21,13 +22,11 @@
 <a class="tag solved" href="/results/{{ challenge.id }}" aria-label="Solved {{ solved_dates[challenge.id] }}. {{ name }} published result">Solved</a><small class="work-detail">reported by {{ solved_by[challenge.id] }}</small>
 {%- endmacro %}
 
-{# Shared summary: combined progress first, then the public-only contribution. #}
+{# Shared summary: one combined figure; the imported points are part of the same search. #}
 {% macro summary(row) -%}
 {% set est = (row.including_historical or row) if row else none %}
 {% if est and est.expected_work_percent is defined and est.expected_work_percent is not none -%}
 <span class="progress-primary">{{ est.expected_work_percent|percent }}</span>
-<small>{% if row.including_historical %}Including imported points{% else %}Public uploads{% endif %}</small>
-{% if row.including_historical %}<small class="progress-public">{{ row.expected_work_percent|percent }} public uploads only</small>{% endif %}
 <small>{{ est.estimated_work_log2|pow2 if est.estimated_work_log2 is not none else "0" }} of {{ est.expected_operations_log2|pow2 }} expected operations</small>
 {%- else -%}—<small>Progress unavailable</small>{%- endif %}
 {%- endmacro %}
