@@ -64,7 +64,7 @@ def test_each_document_renders_without_a_database(slug):
 
 
 @pytest.mark.parametrize("path,status", [
-    ("/", 200), ("/status", 200), ("/pollard-rho", 200), ("/docs", 200),
+    ("/", 200), ("/status", 200), ("/pollard-rho", 200), ("/docs", 200), ("/install", 200),
     ("/docs/contributing", 200), ("/help", 200), ("/challenges/eccp-131", 200),
     ("/results/ecc2k-95", 200), ("/dashboard", 401), ("/missing-page", 404),
 ])
@@ -111,7 +111,7 @@ def test_tag_manager_nonce_is_fresh_for_each_response():
 
 
 def test_all_site_documentation_links_and_fragments_resolve():
-    paths = ["/", "/status", "/docs", "/help", "/pollard-rho"]
+    paths = ["/", "/status", "/docs", "/help", "/pollard-rho", "/install"]
     paths += [f"/challenges/{challenge.id}" for challenge in CHALLENGES]
     paths += [f"/results/{challenge.id}" for challenge in CHALLENGES if challenge.solved_in_2009]
     paths += [f"/docs/{slug}" for slug in DOCUMENTS]
@@ -143,6 +143,21 @@ def test_all_site_documentation_links_and_fragments_resolve():
                     pages_for_target = pages[link.path]
                 if link.fragment:
                     assert unquote(link.fragment) in pages_for_target.ids, (source, href)
+
+
+def test_install_page_and_its_aliases():
+    with TestClient(application(db=UnavailableDB()), base_url="https://ecc-challenges.com") as client:
+        page = client.get("/install", headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)"})
+        assert page.status_code == 200
+        assert 'id="os-macos" checked' in page.text
+        assert "https://ecc-challenges.com/install.sh | sh" in page.text
+        assert "https://ecc-challenges.com/install.ps1 | iex" in page.text
+        assert "docker run" in page.text
+        for alias in ("/download", "/setup", "/get-started"):
+            response = client.get(alias, follow_redirects=False)
+            assert response.status_code == 308 and response.headers["location"] == "/install", alias
+        for script in ("/install.sh", "/install.ps1"):
+            assert client.get(script).status_code == 200
 
 
 @pytest.mark.parametrize("path", ["/docs/unknown", "/docs/operations.md", "/docs/%2e%2e/pyproject.toml",

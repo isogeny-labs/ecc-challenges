@@ -24,13 +24,8 @@ workers can keep resuming their bound checkpoints.
 
 ## Quickest start
 
-If a coding agent is helping you, use [agent setup](agents.md) and give it
-the [worker skill](https://ecc-challenges.com/skill.md). It picks the
-machine, installs prerequisites, handles private key entry and persistent
-state, and checks worker health. If Docker, Python or build tools are missing,
-start with [installing prerequisites](../skills/ecc-challenges-worker/references/prerequisites.md).
-
-On a Mac or a Linux machine without Docker, one command downloads the source,
+The [install page](https://ecc-challenges.com/install) has the short version
+of this section for each system. On a Mac or a Linux machine without Docker, one command downloads the source,
 builds the native worker into `~/.local/ecc-challenges`, asks for your API key
 and offers to start the worker:
 
@@ -49,6 +44,12 @@ example `curl -fsSL https://ecc-challenges.com/install.sh | ECC_CAMPAIGN=ecc2-13
 and print the command that starts the worker again. They wrap the
 `deploy/native` installers described below; the scripts are in
 `src/ecc_challenges/install/`. Run the same command to update.
+
+If a coding agent is helping you, use [agent setup](agents.md) and give it
+the [worker skill](https://ecc-challenges.com/skill.md). It picks the
+machine, installs prerequisites, handles private key entry and persistent
+state, and checks worker health. If Docker, Python or build tools are missing,
+start with [installing prerequisites](../skills/ecc-challenges-worker/references/prerequisites.md).
 
 ## Before you start
 
@@ -404,7 +405,7 @@ cluster's policy on long-running jobs and outbound HTTPS first.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `ECC_CAMPAIGN` | set by the installers, dashboard commands and recipes, usually `eccp-131`; if unset, current images use `ecc2k-130` | Curve ID from the catalog |
+| `ECC_CAMPAIGN` | set by the installers, dashboard commands and recipes, usually `eccp-131`; if unset, a new protocol 2 state directory starts on `eccp-131` and a protocol 1 (`ECC_PROTOCOL=1`) worker on `ecc2k-130` | Curve ID from the catalog |
 | `ECC_BACKEND` | `auto` (CPU-only image: `cpu`) | `cuda`, `metal`, `cpu`, or `auto` (Metal on a Mac whose engine sees a Metal device, CUDA when `nvidia-smi` sees a GPU, else CPU) |
 | `ECC_GPU` | unset | GPU index for this worker (CUDA device, or Metal device from `generic-engine --probe`) |
 | `OMP_NUM_THREADS` | all available cores | CPU engine threads (also honored by builds without OpenMP) |
