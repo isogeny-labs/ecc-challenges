@@ -1,4 +1,7 @@
-FROM nvidia/cuda:13.0.2-devel-ubuntu24.04@sha256:5dc1bca23d05bd37b011be68ec470c03b403a5da07ec3a86e41af9470e9d0cc6 AS generic-build
+# 13.3 or newer: the carry-less clmad instructions the binary fast path uses
+# need toolkit >= 13.3 (the vendored ECC2K-130 client requires the same).
+# Older toolkits still build; they take the software carry-less product.
+FROM nvidia/cuda:13.3.0-devel-ubuntu24.04@sha256:ef2203909e80b8b976cfc672f7e2ae2b00bc0e25c404ee86d89e10a3802f1c52 AS generic-build
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends g++ \
   && rm -rf /var/lib/apt/lists/*
 COPY worker/generic/engine.cu worker/generic/ec_core.h worker/generic/fast131.h worker/generic/fast131_host.h /build/
@@ -30,7 +33,7 @@ COPY src/ecc_challenges/multicurve/ /opt/ecc2k130/ecc_challenges/multicurve/
 COPY --from=generic-build /build/generic-engine /opt/ecc/generic-engine
 COPY --from=generic-build /build/generic-engine-cpu /opt/ecc/generic-engine-cpu
 ENV ECC_API_KEY_FILE=/run/secrets/ecc_api_key ECC_API_URL=https://ecc-challenges.com
-# The all-curve engine statically links CUDA 13.0 and includes native SASS for
+# The all-curve engine statically links CUDA 13.3 and includes native SASS for
 # each supported GPU generation. Use CUDA 13.x minor-version compatibility
 # (R580+), rather than inheriting the legacy base's CUDA 13.3-only startup gate.
 # Keep the driver check enabled; older CUDA 12-only hosts must still fail.

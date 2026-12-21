@@ -209,8 +209,53 @@ HD inline UInt384 binary_xtime(ECC_IN(UInt384) a, const ECC_JOB Job& job) {
     if (bit(a, int(job.field_bits) - 1)) r = xor_value(r, load(job.modulus));
     return r;
 }
+// Carry-less 32x32 -> 64 from integer multiplies of bit classes mod 4: within
+// one product a class position collects at most 8 partial products, so its
+// count never carries into the next position of the same class. Duplicated
+// from fast131.h because this header is standalone for the Metal core source.
+HD inline std::uint64_t clmul32_ref(std::uint32_t x, std::uint32_t y) {
+    const std::uint64_t x0 = x & 0x11111111U, x1 = x & 0x22222222U;
+    const std::uint64_t x2 = x & 0x44444444U, x3 = x & 0x88888888U;
+    const std::uint64_t y0 = y & 0x11111111U, y1 = y & 0x22222222U;
+    const std::uint64_t y2 = y & 0x44444444U, y3 = y & 0x88888888U;
+    const std::uint64_t z0 = (x0 * y0) ^ (x1 * y3) ^ (x2 * y2) ^ (x3 * y1);
+    const std::uint64_t z1 = (x0 * y1) ^ (x1 * y0) ^ (x2 * y3) ^ (x3 * y2);
+    const std::uint64_t z2 = (x0 * y2) ^ (x1 * y1) ^ (x2 * y0) ^ (x3 * y3);
+    const std::uint64_t z3 = (x0 * y3) ^ (x1 * y2) ^ (x2 * y1) ^ (x3 * y0);
+    return (z0 & 0x1111111111111111ULL) | (z1 & 0x2222222222222222ULL) |
+           (z2 & 0x4444444444444444ULL) | (z3 & 0x8888888888888888ULL);
+}
+HD inline void clmul64_ref(std::uint64_t a, std::uint64_t b,
+                           std::uint64_t& lo, std::uint64_t& hi) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800 && CUDA_VERSION >= 130300
+    // sm_80 and newer issue a 64x64 carry-less product as two clmad
+    // instructions; see the same trade in fast131.h. clmad needs toolkit
+    // 13.3 or newer.
+    asm("clmad.lo.u64 %0, %1, %2, 0;" : "=l"(lo) : "l"(a), "l"(b));
+    asm("clmad.hi.u64 %0, %1, %2, 0;" : "=l"(hi) : "l"(a), "l"(b));
+#else
+    const std::uint32_t a0 = std::uint32_t(a), a1 = std::uint32_t(a >> 32);
+    const std::uint32_t b0 = std::uint32_t(b), b1 = std::uint32_t(b >> 32);
+    const std::uint64_t l = clmul32_ref(a0, b0), h = clmul32_ref(a1, b1);
+    const std::uint64_t m = clmul32_ref(a0 ^ a1, b0 ^ b1) ^ l ^ h;
+    lo = l ^ (m << 32);
+    hi = h ^ (m >> 32);
+#endif
+}
+
+// Schoolbook carry-less product plus a bit-serial polynomial reduction,
+// replacing a bit-serial loop that costs one xtime per multiplier bit.
+// Fields up to 359 bits fit in six 64-bit words; the product in twelve.
+//
+// Measured on Blackwell (4096 lanes, v2 walk, interleaved A/B): the
+// bit-serial loop beats the schoolbook product on CUDA by about 10% — the
+// reduction loop diverges inside a warp, and with clmad the product itself
+// is cheap next to that loop overhead. On CPU and Metal the schoolbook
+// product is 1.3-1.5x faster than the xtime loop. So the choice is per
+// backend, not per field.
 HD inline UInt384 binary_multiply(UInt384 a, ECC_IN(UInt384) b,
                                    const ECC_JOB Job& job) {
+#if defined(__CUDA_ARCH__)
     UInt384 r{};
     const int limit = bit_length(b);
     for (int i = 0; i < limit; ++i) {
@@ -218,6 +263,50 @@ HD inline UInt384 binary_multiply(UInt384 a, ECC_IN(UInt384) b,
         a = binary_xtime(a, job);
     }
     return r;
+#else
+    const UInt384 f = load(job.modulus);
+    std::uint64_t aw[6], bw[6], fw[6];
+    for (int i = 0; i < 6; ++i) {
+        aw[i] = std::uint64_t(a.w[2 * i]) | (std::uint64_t(a.w[2 * i + 1]) << 32);
+        bw[i] = std::uint64_t(b.w[2 * i]) | (std::uint64_t(b.w[2 * i + 1]) << 32);
+        fw[i] = std::uint64_t(f.w[2 * i]) | (std::uint64_t(f.w[2 * i + 1]) << 32);
+    }
+    std::uint64_t p[12] = {};
+    for (int i = 0; i < 6; ++i) {
+        if (!aw[i]) continue;
+        for (int j = 0; j < 6; ++j) {
+            if (!bw[j]) continue;
+            std::uint64_t lo, hi;
+            clmul64_ref(aw[i], bw[j], lo, hi);
+            p[i + j] ^= lo;
+            p[i + j + 1] ^= hi;
+        }
+    }
+    // The modulus has degree field_bits with its top bit set. Clear bits
+    // field_bits .. 2*field_bits-1 from the top: where a bit is set, XOR the
+    // modulus shifted so its top bit lands on that bit, which clears it. The
+    // shifted modulus spans at most (field_bits/64 + 2) product words; the
+    // sixth modulus word is always zero because the modulus fits in six.
+    const int m = int(job.field_bits);
+    for (int bit = 2 * m - 1; bit >= m; --bit) {
+        const int word = bit >> 6, shift = bit & 63;
+        if (!((p[word] >> shift) & 1U)) continue;
+        const int s = bit - m;
+        const int sw = s >> 6, ss = s & 63;
+        for (int fi = 0; fi <= 6 && sw + fi < 12; ++fi) {
+            const std::uint64_t hi = fi < 6 ? fw[fi] : 0ULL;
+            std::uint64_t x = hi;
+            if (ss) x = (x << ss) | (fi > 0 ? (fw[fi - 1] >> (64 - ss)) : 0ULL);
+            p[sw + fi] ^= x;
+        }
+    }
+    UInt384 r{};
+    for (int i = 0; i < 6; ++i) {
+        r.w[2 * i] = std::uint32_t(p[i]);
+        r.w[2 * i + 1] = std::uint32_t(p[i] >> 32);
+    }
+    return r;
+#endif
 }
 HD inline UInt384 binary_xpower(UInt384 a, int power, const ECC_JOB Job& job) {
     for (int i = 0; i < power; ++i) a = binary_xtime(a, job);
