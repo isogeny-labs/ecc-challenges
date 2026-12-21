@@ -184,7 +184,7 @@ echo '<img src=x onerror=alert(1)>'
     assert {"repeat", "repeat-1"} <= parsed.ids
 
 
-def test_small_progress_is_a_valid_accessible_number():
+def test_progress_is_a_valid_accessible_number():
     from decimal import Decimal
 
     class ProgressValues(HTMLParser):
@@ -200,10 +200,12 @@ def test_small_progress_is_a_valid_accessible_number():
 
     with TestClient(application(), base_url="https://ecc-challenges.com") as client:
         values = ProgressValues(client.get("/status").text).values
-    public = next(value for value in values if "Public uploads" in value["aria-label"])
-    assert re.fullmatch(r"\d+(\.\d+)?", public["aria-valuenow"])
-    assert 0 < Decimal(public["aria-valuenow"]) < Decimal("0.01")
-    assert public["aria-valuetext"] == "<0.01% of expected work"
+    # One combined bar per racing campaign: no public-only split to mislabel.
+    assert len(values) == 1
+    bar = values[0]
+    assert re.fullmatch(r"\d+(\.\d+)?", bar["aria-valuenow"])
+    assert Decimal(bar["aria-valuenow"]) > 0
+    assert bar["aria-valuetext"].endswith("% of expected work")
 
 
 @pytest.mark.parametrize("path", ["/", "/status"])
