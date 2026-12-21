@@ -203,3 +203,29 @@ def test_small_progress_is_a_valid_accessible_number():
     assert re.fullmatch(r"\d+(\.\d+)?", public["aria-valuenow"])
     assert 0 < Decimal(public["aria-valuenow"]) < Decimal("0.01")
     assert public["aria-valuetext"] == "<0.01% of expected work"
+
+
+@pytest.mark.parametrize("path", ["/", "/status"])
+def test_missing_live_figures_do_not_imply_availability(path):
+    with TestClient(application(db=UnavailableDB()), base_url="https://ecc-challenges.com") as client:
+        response = client.get(path)
+    assert response.status_code == 200
+    html = response.text
+    assert "<dt>Open challenges</dt><dd>—" in html
+    assert "Live count unavailable" in html
+    assert "Not open yet" not in html
+    assert html.count(">Status unavailable</a>") == 14
+    assert 'aria-labelledby="catalogue-title"' in html
+    assert 'id="catalogue-title"' in html
+    if path == "/":
+        assert "Live figures are unavailable" in html
+    else:
+        assert "Update time unavailable." in html
+        assert "unavailable UTC" not in html
+
+
+def test_home_dates_the_displayed_snapshot():
+    with TestClient(application(), base_url="https://ecc-challenges.com") as client:
+        html = client.get("/").text
+    assert re.search(r'Project figures as of <time datetime="[^"]+">[\d :-]+ UTC</time>', html)
+    assert "Live count unavailable" not in html

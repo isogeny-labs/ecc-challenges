@@ -1,6 +1,6 @@
 <div class="row live-controls">
   <button class="button ghost small" type="button" data-live-refresh{% if live_url %} data-live-url="{{ live_url }}"{% endif %} hidden>Refresh now</button>
-  <span class="muted" role="status" data-live-message>Last updated {{ live_as_of[:19].replace("T", " ") if live_as_of else "unavailable" }} UTC.</span>
+  <span class="muted" role="status" data-live-message>{% if live_as_of %}Last updated {{ live_as_of[:19].replace("T", " ") }} UTC.{% else %}Update time unavailable.{% endif %}</span>
 </div>
 <noscript><p class="note">Reload this page to update the figures. Automatic updates require JavaScript.</p></noscript>
 <script src="/assets/live.js" defer></script>

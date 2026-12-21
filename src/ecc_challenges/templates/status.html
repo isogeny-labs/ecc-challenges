@@ -17,7 +17,8 @@
 {% set unsolved = challenges|rejectattr("solved_in_2009")|list|length %}
 {% set accepting = open_rows|rejectattr("solved_in_2009")|list|length %}
 <dl class="stats" aria-label="Totals">
-  <div class="stat"><dt>Open challenges</dt><dd>{{ accepting if snapshot else unsolved }}<small>{% if snapshot and accepting < unsolved %}of {{ unsolved }} unsolved; {% endif %}{{ 24 - unsolved }} of 24 were solved by 2004</small></dd></div>
+  <div class="stat"><dt>Open challenges</dt><dd>{{ accepting if snapshot else "—" }}
+    <small>{% if snapshot %}of {{ unsolved }} unsolved challenges{% else %}Live count unavailable{% endif %}</small></dd></div>
   <div class="stat"><dt>Archived points</dt><dd>{% if snapshot %}{{ "{:,}".format(snapshot.total_archived_points + imported) }}{% else %}—{% endif %}<small>{% if imported %}{{ "{:,}".format(imported) }} imported · {{ "{:,}".format(snapshot.total_archived_points) }} uploaded here{% else %}stored durably{% endif %}</small></dd></div>
   <div class="stat"><dt>Points per hour</dt><dd>{% if snapshot %}{{ "{:,.0f}".format(snapshot.total_points_per_hour) }}{% else %}—{% endif %}<small>{{ snapshot.rate_window_hours if snapshot else 24 }} h average</small></dd></div>
   <div class="stat"><dt>Active runs</dt><dd>{% if snapshot %}{{ "{:,}".format(open_rows|sum(attribute="recent_runs_24h")) }}{% else %}—{% endif %}<small>seen in the last 24 hours</small></dd></div>
@@ -58,15 +59,15 @@
 {% endif %}
 
 <section class="section" id="challenges">
-  <div class="section-head"><h2>By challenge</h2><p class="muted">Expected operations are Certicom's 2009 figures, shown as powers of two. Hover for the published value.</p></div>
+  <div class="section-head"><h2 id="catalogue-title">By challenge</h2><p class="muted">Expected operations are Certicom's 2009 figures, shown as powers of two. Hover for the published value.</p></div>
   {{ names.key() }}
   {% if not snapshot %}<div class="panel alert gap-bottom"><p>Live counts are unavailable right now. The challenge list below is still accurate.</p></div>{% endif %}
-  <div class="table-wrap" tabindex="0"><table class="challenge-status">
+  <div class="table-wrap" role="region" aria-labelledby="catalogue-title" tabindex="0"><table class="challenge-status">
     <thead><tr><th>Challenge</th><th class="num">Bits</th><th class="num">Expected ops</th><th>Status</th><th>Progress</th><th class="num">Points/h</th><th class="num">Runs</th><th class="num">Active 24 h</th><th class="num">Points</th>{% if v2 %}<th class="num">Individually checked points</th>{% endif %}<th class="num">Queued</th></tr></thead>
     {% set rows = snapshot.campaigns if snapshot else challenges %}
     {% for solved, group in rows|sort(attribute="family_order")|sort(attribute="field_bits")|groupby("solved_in_2009") %}
     <tbody class="{{ 'solved' if solved else 'open' }}">
-    <tr><th scope="rowgroup" colspan="{{ 11 if v2 else 10 }}">{% if solved %}Solved<small>{{ group|length }} challenges, closed between 1997 and 2004</small>{% else %}Open<small>{{ group|length }} unsolved challenges, smallest first</small>{% endif %}</th></tr>
+    <tr><th scope="rowgroup" colspan="{{ 11 if v2 else 10 }}">{% if solved %}Solved<small>{{ group|length }} challenges, closed between 1997 and 2004</small>{% else %}Unsolved<small>{{ group|length }} challenges, smallest first</small>{% endif %}</th></tr>
     {% for bits, sized in group|groupby("field_bits") %}
     {{ names.size_row(bits, sized|map(attribute="id")|map("upper")|map("replace", "ECCP-", "ECCp-")|list, 11 if v2 else 10) }}
     {% for challenge in sized %}
@@ -78,7 +79,7 @@
         <td><a class="name" href="/{{ 'results' if row.solved_in_2009 else 'challenges' }}/{{ row.id }}">{{ row.name }}</a>{{ names.kind(row) }}</td>
         <td class="num">{{ row.field_bits }}</td>
         <td class="num" title="{{ row.estimated_operations_2009 or '' }} (Certicom 2009)">{{ work.expected(challenge) }}</td>
-        <td>{% if row.solved_in_2009 %}{{ work.solved_status(row, row.name) }}{% elif is_open %}<a class="tag open" href="/challenges/{{ row.id }}">Accepting work</a>{% else %}<a class="tag" href="/challenges/{{ row.id }}">Not open yet</a>{% endif %}</td>
+        <td>{% if row.solved_in_2009 %}{{ work.solved_status(row, row.name) }}{% elif is_open %}<a class="tag open" href="/challenges/{{ row.id }}">Accepting work</a>{% else %}<a class="tag" href="/challenges/{{ row.id }}">{{ "Not open yet" if snapshot else "Status unavailable" }}</a>{% endif %}</td>
         <td>{% if row.solved_in_2009 %}{{ work.solved(row) }}{% elif is_open %}<span class="bar mini" aria-hidden="true"><span style="width:{{ [primary.expected_work_percent or 0, 100]|min }}%"></span></span><span class="mono">{{ primary.expected_work_percent|percent }}</span>{% if row.including_historical %}<br><small class="muted">{{ row.expected_work_percent|percent }} public uploads only</small>{% endif %}{% else %}—{% endif %}</td>
         <td class="num">{{ "{:,.0f}".format(row.points_per_hour) if is_open else "—" }}</td>
         <td class="num">{{ "{:,}".format(row.total_runs) if is_open else "—" }}</td>
