@@ -127,11 +127,13 @@ def test_catalog_site_status_and_fail_closed_registration():
         assert page.status_code == 200
         assert b"Live status" in page.content
         assert b"2.0e18" in page.content
-        assert b"2<sup>60.8</sup>" in page.content and page.content.count(b'role="progressbar"') == 2
+        assert b"2<sup>60.8</sup>" in page.content and page.content.count(b'role="progressbar"') == 1
         card = page.text.split('aria-label="ECC2K-130 progress"', 1)[1].split("</article>", 1)[0]
-        assert card.index("Including imported points") < card.index("5.96%") < card.index("Public uploads only")
         assert "338,034,801 points" in card
-        assert "5.96%" in card and "public runs alone" in card
+        assert "5.96%" in card
+        # One combined figure: the imported points are part of the same search.
+        assert "Public uploads only" not in card and "public runs alone" not in card
+        assert "Including imported points" not in card
         assert b"Level II" in client.get("/").content and b"Level Ii" not in client.get("/").content
 
 
@@ -316,7 +318,7 @@ def test_provider_environment_key_is_removed_before_cuda_launch(monkeypatch, tmp
     assert "ECC_API_KEY" not in os.environ
 
 
-def test_status_page_counts_imported_points_with_the_gateway_split_shown():
+def test_status_page_counts_imported_points_in_one_combined_total():
     with TestClient(application()) as client:
         status = client.get("/v1/status").json()
         row = status["campaigns"][6]
@@ -326,7 +328,9 @@ def test_status_page_counts_imported_points_with_the_gateway_split_shown():
         assert status["total_historical_points"] == 338_034_791
         assert status["historical_imported_at"] == "2026-10-17T21:04:00+00:00"
         page = client.get("/status").text
-        assert "338,034,801" in page and "338,034,791 imported · 10 uploaded here" in page
+        # One combined figure; the public/uploaded split is not shown.
+        assert "338,034,801" in page
+        assert "imported ·" not in page and "uploaded here" not in page
         assert "last loaded 2026-10-17" in page
         assert "338,034,801" in client.get("/").text
 
@@ -491,14 +495,14 @@ def test_dashboard_progress_uses_selected_challenge_and_preserves_private_activi
         progress = page.text.split('aria-labelledby="challenge-progress"', 1)[1].split('</section>', 1)[0]
         assert 'href="/challenges/' + campaign + '"' in progress
         assert 'Iterations per second' in progress
-        assert 'estimated from public uploads, 24 h average' in progress
+        assert '24 h average' in progress
         from ecc_challenges.app import pow2
         rate = '—' if mode == 'unavailable' else str(pow2(sigma['operations_per_second_log2']))
         assert '<dt>Iterations per second</dt><dd>' + rate in progress
         if mode == "imported":
             assert '<span class="progress-primary">5.96%</span>' in progress
-            assert '&lt;0.01% public uploads only' in progress
-            assert progress.index('progress-primary') < progress.index('progress-public')
+            # One combined figure; the public-only split is gone from the page.
+            assert 'progress-public' not in progress and 'public uploads only' not in progress
         elif mode == "public_only":
             assert '<span class="progress-primary">1.25%</span>' in progress
             assert 'Including imported points' not in progress and 'progress-public' not in progress
