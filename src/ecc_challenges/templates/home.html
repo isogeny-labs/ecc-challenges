@@ -9,9 +9,9 @@
     <p class="lead">{% if multicurve_enabled %}Contribute CPU or GPU time to a public Pollard rho search.{% else %}Contribute NVIDIA GPU time to the public ECC2K-130 search.{% endif %} Certicom published 24 elliptic-curve discrete logarithm challenges, from 79 to 359 bits. Its 2009 update lists ten as solved.</p>
     <div class="actions">
       <a class="button" href="{% if signed_in %}/dashboard{% else %}/auth/github{% endif %}">{% if signed_in %}Open your dashboard{% else %}Sign in with GitHub{% endif %}</a>
-      <a class="button ghost" href="#how">Choose your setup</a>
+      <a class="button ghost" href="/install">Install a worker</a>
     </div>
-    <p class="note hero-help"><a href="/docs/agents">Set up with a coding agent</a> or <a href="/status">view live status</a>.</p>
+    <p class="note hero-help">Linux, macOS, Windows or Docker, in about ten minutes. <a href="/status">View live status</a>.</p>
   </div>
   <figure class="figure">
     {% include "_curve.html" %}
@@ -33,17 +33,17 @@
 </dl>
 
 <section class="section" id="how">
-  <div class="section-head"><h2>How to take part</h2><p class="muted">{% if multicurve_enabled %}Choose the setup for your machine.{% else %}About ten minutes if Docker and the NVIDIA Container Toolkit are already installed.{% endif %}</p></div>
+  <div class="section-head"><h2>How to take part</h2><p class="muted">{% if multicurve_enabled %}Three steps. The <a href="/install">install page</a> has the command for each system.{% else %}About ten minutes if Docker and the NVIDIA Container Toolkit are already installed.{% endif %}</p></div>
   {% if multicurve_enabled %}
   <ul class="setup-options" aria-label="Worker setup guides">
-    <li><a href="/docs/running-a-worker#docker"><strong>Linux</strong><span>Docker on a CPU or NVIDIA GPU</span></a></li>
-    <li><a href="/docs/running-a-worker#macos"><strong>macOS</strong><span>Native worker with Metal GPU support</span></a></li>
-    <li><a href="/docs/running-a-worker#windows"><strong>Windows</strong><span>Native worker on x86-64 or arm64</span></a></li>
+    <li><a href="/install#linux"><strong>Linux</strong><span>One command, CPU or NVIDIA GPU; or Docker</span></a></li>
+    <li><a href="/install#macos"><strong>macOS</strong><span>One command, GPU through Metal</span></a></li>
+    <li><a href="/install#windows"><strong>Windows</strong><span>One PowerShell command, x64 or ARM64</span></a></li>
   </ul>
   {% endif %}
   <ol class="steps">
     <li><h3>Get a key</h3><p>Sign in with GitHub and create an API key. You can revoke it at any time.</p></li>
-    <li><h3>Start the worker</h3><p>{% if multicurve_enabled %}Follow a guide above, or have a coding agent set it up with the worker skill.{% else %}Use the <code>docker run</code> command shown on your dashboard. It runs on a local GPU, Modal, RunPod or any host with persistent storage.{% endif %}</p></li>
+    <li><h3>Start the worker</h3><p>{% if multicurve_enabled %}Run the one-line installer for your system from the <a href="/install">install page</a>, or let a <a href="/docs/agents">coding agent</a> do it.{% else %}Use the <code>docker run</code> command shown on your dashboard. It runs on a local GPU, Modal, RunPod or any host with persistent storage.{% endif %}</p></li>
     <li><h3>Points are checked</h3><p>The worker uploads distinguished points. The server checks them, stores them and compares them with every other worker's points.</p></li>
   </ol>
 </section>
@@ -108,9 +108,8 @@
   <ul class="links">
     <li><a href="/docs/contributing">Contributing guide</a><br><span class="note">Local setup, tests and what a good pull request looks like.</span></li>
     <li><a href="/docs/problems">Open problems</a><br><span class="note">Known gaps before the search can scale up.</span></li>
-    <li><a href="/docs/running-a-worker">Running a worker</a><br><span class="note">Docker on Linux, native Windows, native macOS with Metal, Kubernetes, systemd, Podman, Slurm or Modal.</span></li>
-    <li><a href="/docs/agents">Set up with a coding agent</a><br><span class="note">Give your agent the worker skill and keep control of keys and resources.</span></li>
-    <li><a href="/help">Help</a><br><span class="note">Worker setup, common errors, keys and checkpoints.</span></li>
+    <li><a href="/docs/running-a-worker">Running a worker</a><br><span class="note">Every recipe in full: Compose, Kubernetes, systemd, Podman, Slurm and Modal.</span></li>
+    <li><a href="/help">Help</a><br><span class="note">Common worker errors, keys and checkpoints.</span></li>
   </ul>
 </section>
 {% endblock %}
