@@ -7,19 +7,24 @@ const tag = 'https://www.googletagmanager.com/gtm.js?id=GTM-KTWXXVPF';
 const paths = ['/', '/status', '/leaderboard', '/pollard-rho', '/docs', '/docs/contributing', '/help', '/challenges/eccp-131', '/results/ecc2k-95'];
 
 test.beforeEach(async ({page, context}) => {
-  const unexpected = [];
+  const unexpected = [], tags = [];
   page.on('pageerror', error => unexpected.push(error.message));
   page.on('response', response => {
     if (response.status() >= 400 && !response.url().includes('/v1/')) unexpected.push(`${response.status()} ${response.url()}`);
   });
   await context.route('**/*', route => {
     const url = new URL(route.request().url());
-    if (url.href === tag) return route.fulfill({contentType: 'application/javascript', body: ''});
+    if (url.href === tag) {
+      expect(route.request().headers().referer || '').toBe('');
+      tags.push(url.href);
+      return route.fulfill({contentType: 'application/javascript', body: ''});
+    }
     if (url.origin === origin) return route.continue();
     unexpected.push(url.href);
     return route.abort();
   });
   page.unexpected = unexpected;
+  page.tags = tags;
 });
 
 for (const path of paths) {
@@ -40,6 +45,7 @@ for (const path of paths) {
     expect(snapshot.analytics[1]).toEqual(['set', 'ads_data_redaction', true]);
     expect(snapshot.analytics[2]).toEqual(['set', {page_location: origin + path, page_referrer: ''}]);
     expect(snapshot.analytics[3].event).toBe('gtm.js');
+    expect(page.tags).toEqual([tag]);
     expect(JSON.stringify(snapshot.analytics)).not.toContain('canary');
     expect(page.unexpected).toEqual([]);
     if (process.env.UI_SCREENSHOTS) await page.screenshot({path: test.info().outputPath('page.png')});
