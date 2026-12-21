@@ -24,6 +24,7 @@ jobs:
       - run: cargo build --release --manifest-path stark/Cargo.toml
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 7
           name: eccstark
           path: pool/stark/target/release/eccstark
   python:
