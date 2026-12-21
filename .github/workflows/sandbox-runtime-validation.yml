@@ -47,12 +47,12 @@ jobs:
       - name: Install gVisor from its signed Debian repository
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ca-certificates curl gnupg
+          sudo apt-get -o DPkg::Lock::Timeout=300 update
+          sudo apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends ca-certificates curl gnupg
           curl -fsSL https://gvisor.dev/archive.key | sudo gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
           echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" | sudo tee /etc/apt/sources.list.d/gvisor.list >/dev/null
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends runsc
+          sudo apt-get -o DPkg::Lock::Timeout=300 update
+          sudo apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends runsc
           sudo runsc install
           sudo systemctl restart docker
       - name: Record host and runtime versions
@@ -82,7 +82,7 @@ jobs:
             ${{ runner.temp }}/gvisor-host.txt
             ${{ runner.temp }}/gvisor-worker.json
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 7
 
   kata:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.validate_kata }}
@@ -120,4 +120,4 @@ jobs:
             ${{ runner.temp }}/kata-host.txt
             ${{ runner.temp }}/kata-worker.json
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 7
