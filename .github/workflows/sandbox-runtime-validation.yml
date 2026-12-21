@@ -82,7 +82,7 @@ jobs:
             ${{ runner.temp }}/gvisor-host.txt
             ${{ runner.temp }}/gvisor-worker.json
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 7
 
   kata:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.validate_kata }}
@@ -120,4 +120,4 @@ jobs:
             ${{ runner.temp }}/kata-host.txt
             ${{ runner.temp }}/kata-worker.json
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 7
