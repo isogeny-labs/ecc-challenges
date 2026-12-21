@@ -26,6 +26,7 @@ DOCUMENTS = {
     **{f"docs/{name}.md": name for name in (
         "running-a-worker", "agents", "cli", "modal-workers", "sandbox-runtimes", "local-stack",
         "campaigns", "admission-and-capacity", "multicurve-storage", "negation-walk", "operations",
+        "worker-api",
     )},
     "problems/README.md": "problems",
     "problems/dp32-verifier-and-ingest-capacity.md": "problems/dp32-verifier-and-ingest-capacity",

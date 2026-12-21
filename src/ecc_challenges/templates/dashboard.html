@@ -43,9 +43,9 @@ mkdir -p ~/.config/ecc-challenges
   <div class="section-head"><h2 id="challenge-progress">{{ names.get(selected_campaign, selected_campaign) }} progress</h2><p class="muted">{% if selected_solved %}Already solved. Points for it only exercise your worker and the pipeline; they do not count toward a search. {% else %}Across all contributors. {% endif %}<a href="/challenges/{{ selected_campaign }}">Challenge details</a>.</p></div>
   <dl class="stats flush" aria-label="Challenge progress">
     <div class="stat progress-summary"><dt>Progress</dt><dd>{% if selected_solved %}<span class="progress-primary">100%</span><small>Solved {{ solved_dates[selected_campaign] }}; <a href="/results/{{ selected_campaign }}">published result</a></small>{% else %}{{ work.summary(campaign_status) }}{% endif %}</dd></div>
-    <div class="stat iteration-rate"><dt>Iterations per second</dt><dd>{{ campaign_status.operations_per_second_log2|pow2 if campaign_status and campaign_status.operations_per_second_log2 is defined else "—" }}<small>estimated from public uploads, 24 h average</small></dd></div>
-    <div class="stat"><dt>Archived points</dt><dd>{{ "{:,}".format((campaign_status.received_points or 0) + (campaign_status.historical_points or 0)) if campaign_status and campaign_status.received_points is not none else "—" }}<small>all contributors{% if campaign_status and campaign_status.including_historical %}, including imported points{% endif %}</small></dd></div>
-    <div class="stat"><dt>Points per hour</dt><dd>{{ "{:,.0f}".format(campaign_status.points_per_hour) if campaign_status and campaign_status.points_per_hour is defined else "—" }}<small>public uploads, 24 h average</small></dd></div>
+    <div class="stat iteration-rate"><dt>Iterations per second</dt><dd>{{ campaign_status.operations_per_second_log2|pow2 if campaign_status and campaign_status.operations_per_second_log2 is defined else "—" }}<small>24 h average</small></dd></div>
+    <div class="stat"><dt>Archived points</dt><dd>{{ "{:,}".format((campaign_status.received_points or 0) + (campaign_status.historical_points or 0)) if campaign_status and campaign_status.received_points is not none else "—" }}<small>all contributors</small></dd></div>
+    <div class="stat"><dt>Points per hour</dt><dd>{{ "{:,.0f}".format(campaign_status.points_per_hour) if campaign_status and campaign_status.points_per_hour is defined else "—" }}<small>24 h average</small></dd></div>
   </dl>
 </section>
 {% endset %}
