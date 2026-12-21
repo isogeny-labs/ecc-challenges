@@ -1,0 +1,4 @@
+interface:
+  display_name: ECC Public Frontend
+  short_description: Review and test ECC Challenges public pages
+  default_prompt: Use $ecc-public-frontend to review and improve the ECC Challenges public website and run its browser checks.

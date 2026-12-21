@@ -65,9 +65,10 @@ def test_each_document_renders_without_a_database(slug):
 
 @pytest.mark.parametrize("path,status", [
     ("/", 200), ("/status", 200), ("/pollard-rho", 200), ("/docs", 200),
-    ("/docs/contributing", 200), ("/help", 200), ("/challenges/eccp-131", 200),
+    ("/help", 200), ("/leaderboard", 200),
     ("/results/ecc2k-95", 200), ("/dashboard", 401), ("/missing-page", 404),
-])
+] + [(f"/docs/{slug}", 200) for slug in sorted(DOCUMENTS)]
+  + [(f"/challenges/{challenge.id}", 200) for challenge in CHALLENGES])
 def test_tag_manager_is_rendered_with_a_matching_csp_nonce(path, status):
     with TestClient(application(), base_url="https://ecc-challenges.com") as client:
         response = client.get(path)
@@ -84,7 +85,7 @@ def test_tag_manager_is_rendered_with_a_matching_csp_nonce(path, status):
     assert response.text.index("<!-- Google Tag Manager -->") < response.text.index("<title>")
     assert response.text.split("<body>", 1)[1].lstrip().startswith(
         '<!-- Google Tag Manager (noscript) -->\n  <noscript><iframe '
-        'src="https://www.googletagmanager.com/ns.html?id=GTM-KTWXXVPF"\n'
+        'src="https://www.googletagmanager.com/ns.html?id=GTM-KTWXXVPF" referrerpolicy="no-referrer"\n'
         '  height="0" width="0" style="display:none;visibility:hidden">')
     for name in ("script-src", "img-src", "connect-src", "frame-src"):
         assert "https://www.googletagmanager.com" in directives[name].split()

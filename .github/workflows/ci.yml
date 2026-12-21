@@ -51,6 +51,29 @@ jobs:
       - run: python -m pip install '.[test]'
       - run: python -m pytest -q
 
+  frontend:
+    name: public pages
+    if: ${{ ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ${{ vars.RUNS_ON || 'wrx90' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install '.[test]'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Browser layout, accessibility, navigation and analytics checks
+        run: |
+          npm ci --prefix frontend-qa --ignore-scripts --no-audit --no-fund
+          frontend-qa/node_modules/.bin/playwright install --only-shell chromium
+          npm test --prefix frontend-qa
+
   templates:
     if: ${{ ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ${{ vars.RUNS_ON || 'wrx90' }}
@@ -109,19 +132,21 @@ jobs:
   check:
     name: check
     if: ${{ (always()) && ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) }}
-    needs: [integration, templates, images, cpu-arm64-image, deploy]
+    needs: [integration, frontend, templates, images, cpu-arm64-image, deploy]
     runs-on: ${{ vars.RUNS_ON || 'wrx90' }}
     timeout-minutes: 5
     steps:
       - name: Require every CI job to pass
         env:
           INTEGRATION_RESULT: ${{ needs.integration.result }}
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
           TEMPLATES_RESULT: ${{ needs.templates.result }}
           IMAGES_RESULT: ${{ needs.images.result }}
           ARM64_RESULT: ${{ needs.cpu-arm64-image.result }}
           DEPLOY_RESULT: ${{ needs.deploy.result }}
         run: |
           test "$INTEGRATION_RESULT" = success
+          test "$FRONTEND_RESULT" = success
           test "$TEMPLATES_RESULT" = success
           test "$IMAGES_RESULT" = success
           test "$ARM64_RESULT" = success

@@ -3,10 +3,15 @@
 <head>
   <meta charset="utf-8">
   <!-- Google Tag Manager -->
-  <script nonce="{{ request.state.csp_nonce }}">(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
-  new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+  <script nonce="{{ request.state.csp_nonce }}">(function(w,d,s,l,i){w[l]=w[l]||[];
+  w[l].push(['consent','default',{analytics_storage:'denied',ad_storage:'denied',
+  ad_user_data:'denied',ad_personalization:'denied',functionality_storage:'denied',
+  personalization_storage:'denied'}]);
+  w[l].push(['set','ads_data_redaction',true]);
+  w[l].push(['set',{page_location:location.origin+location.pathname,page_referrer:''}]);
+  w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
   j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
-  'https://www.googletagmanager.com/gtm.js?id='+i+dl;var n=d.querySelector('[nonce]');
+  'https://www.googletagmanager.com/gtm.js?id='+i+dl;j.referrerPolicy='no-referrer';var n=d.querySelector('[nonce]');
   n&&j.setAttribute('nonce',n.nonce||n.getAttribute('nonce'));f.parentNode.insertBefore(j,f);
   })(window,document,'script','dataLayer','GTM-KTWXXVPF');</script>
   <!-- End Google Tag Manager -->
@@ -288,7 +293,7 @@
     .toc{display:block;position:sticky;top:24px;font-size:.88rem}
     .toc-title{font:600 .86rem/1.4 var(--sans);color:var(--muted);margin:4px 0 12px}
     .toc ol{list-style:none;margin:0;padding:0;border-left:1px solid var(--line)}
-    .toc a{display:block;padding:5px 0 5px 14px;margin-left:-1px;border-left:2px solid transparent;color:var(--muted);text-decoration:none}
+    .toc a{display:block;padding:5px 0 5px 14px;margin-left:-1px;border-left:2px solid transparent;color:var(--muted);text-decoration:none;white-space:normal;overflow-wrap:anywhere}
     .toc a:hover{color:var(--ink);border-left-color:var(--accent)}
     .prose{max-width:44em;min-width:0}
     .prose section{scroll-margin-top:20px}
@@ -410,7 +415,7 @@
 </head>
 <body>
   <!-- Google Tag Manager (noscript) -->
-  <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KTWXXVPF"
+  <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KTWXXVPF" referrerpolicy="no-referrer"
   height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
   <!-- End Google Tag Manager (noscript) -->
   <a class="skip" href="#main">Skip to content</a>

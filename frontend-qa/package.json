@@ -1,0 +1,8 @@
+{
+  "name": "ecc-public-frontend-tests",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=22"},
+  "scripts": {"test": "playwright test"},
+  "devDependencies": {"@playwright/test": "1.66.1", "axe-core": "4.14.1"}
+}
