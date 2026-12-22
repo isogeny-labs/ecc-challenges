@@ -10,7 +10,12 @@ import pytest
 from ecc_challenges import cli
 
 
-def write_key(tmp_path, value="ecc1_test_key"):
+# A realistic key: the CLI now validates the exact 73-character shape the
+# gateway issues, so the tests use well-formed keys.
+GOOD_KEY = "ecc1_" + "a" * 24 + "_" + "b" * 43
+
+
+def write_key(tmp_path, value=GOOD_KEY):
     path = tmp_path / "api-key"
     path.write_text(value + "\n")
     return str(path)
@@ -22,6 +27,29 @@ def test_missing_key_fails_with_a_login_hint(tmp_path, capsys):
     assert "ecc login" in capsys.readouterr().err
 
 
+def test_a_truncated_key_is_named_rather_than_rejected_by_the_server(monkeypatch, tmp_path, capsys):
+    key_file = write_key(tmp_path, "ecc1_" + "a" * 24 + "_" + "b" * 42)  # 72 characters
+    calls = []
+
+    def fake_request(*args, **kwargs):
+        calls.append(args)
+        return {}
+
+    monkeypatch.setattr(cli, "request", fake_request)
+    assert cli.main(["--key-file", key_file, "whoami"]) == 1
+    err = capsys.readouterr().err
+    assert "72 characters" in err and "exactly 73" in err
+    assert calls == []  # the shape check happens before any request
+
+
+def test_login_refuses_a_malformed_key_and_saves_nothing(monkeypatch, tmp_path, capsys):
+    path = tmp_path / "api-key"
+    monkeypatch.setattr(sys, "stdin", io.StringIO("hello\n"))
+    assert cli.main(["--key-file", str(path), "login"]) == 1
+    assert not path.exists()
+    assert "does not start with ecc1_" in capsys.readouterr().err
+
+
 def test_login_stores_a_private_key_and_checks_it(monkeypatch, tmp_path, capsys):
     path = tmp_path / "nested" / "api-key"
     calls = {}
@@ -31,13 +59,13 @@ def test_login_stores_a_private_key_and_checks_it(monkeypatch, tmp_path, capsys)
         return {"account": {"login": "alice"}}
 
     monkeypatch.setattr(cli, "request", fake_request)
-    monkeypatch.setattr(sys, "stdin", io.StringIO(" ecc1_abc123 \n"))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(f" {GOOD_KEY} \n"))
     code = cli.main(["--key-file", str(path), "login"])
 
     assert code == 0
-    assert path.read_text().strip() == "ecc1_abc123"
+    assert path.read_text().strip() == GOOD_KEY
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    assert calls["request"] == ("GET", "/v1/account", "ecc1_abc123")
+    assert calls["request"] == ("GET", "/v1/account", GOOD_KEY)
     assert "Signed in as alice" in capsys.readouterr().out
 
 
@@ -45,7 +73,7 @@ def test_whoami_summarises_the_account(monkeypatch, tmp_path, capsys):
     key_file = write_key(tmp_path)
 
     def fake_request(args, method, path, payload=None, *, key=None):
-        assert (method, path, key) == ("GET", "/v1/account", "ecc1_test_key")
+        assert (method, path, key) == ("GET", "/v1/account", GOOD_KEY)
         return {"account": {"login": "alice", "leaderboard_visible": False},
                 "keys": [{"revoked_at": None}, {"revoked_at": None}, {"revoked_at": "x"}],
                 "runs": {"active_runs": 1, "total_runs": 3, "points": 1200}}

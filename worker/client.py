@@ -56,9 +56,13 @@ def read_api_key() -> str:
                 remedy="make the key file readable by the worker user") from None
     key = raw.strip()
     if not re.fullmatch(r"ecc1_[0-9a-f]{24}_[A-Za-z0-9_-]{43}", key):
+        # Name the defect: a short or wrong-shaped file is a truncated copy,
+        # not a revoked key, and the fix differs ("ecc login" cannot help).
+        shape = ("empty" if not key else
+                 f"{len(key)} characters; a key has exactly 73: ecc1_ + 24 hex + _ + 43")
         raise preflight.KeyUnavailable(
-            "contributor API key is invalid", preflight.EXIT_KEY_MALFORMED,
-            remedy="copy the key again from the dashboard")
+            f"contributor API key is invalid ({shape})", preflight.EXIT_KEY_MALFORMED,
+            remedy="copy the whole key again from the dashboard")
     return key
 
 

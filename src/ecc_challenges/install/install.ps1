@@ -71,11 +71,32 @@ try {
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 }
 
-if (-not (Test-Path $keyFile) -or -not (Get-Item $keyFile).Length) {
+# Keys are shown once, so a file that does not hold the exact 73-character
+# shape is a truncated or mistyped copy. Name the defect here instead of
+# letting the worker die with a ValueError at the first start. The pattern is
+# the key wire format of src/ecc_challenges/security.py; the drift test in
+# tests/test_installer.py keeps this copy in step with it.
+$keyPattern = '^ecc1_[0-9a-f]{24}_[A-Za-z0-9_-]{43}$'
+$needKey = $true
+if (Test-Path $keyFile) {
+    $saved = (Get-Content $keyFile -Raw).Trim()
+    if ($saved -cmatch $keyPattern) {
+        $needKey = $false
+    } else {
+        $why = if (-not $saved) { 'the key file is empty' }
+               elseif (-not $saved.StartsWith('ecc1_')) { 'it does not start with ecc1_' }
+               elseif ($saved.Length -ne 73) { "it has $($saved.Length) characters; a key has exactly 73" }
+               else { 'it has the wrong characters; a key is ecc1_ + 24 hex digits + _ + 43 urlsafe characters' }
+        Say "the saved key in $keyFile is not valid: $why"
+    }
+}
+if ($needKey) {
     Say "paste the API key from $api/dashboard (input is hidden), then press Enter"
     $secure = Read-Host -AsSecureString 'API key'
     $key = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)).Trim()
-    if ($key -notlike 'ecc1_*') { throw "that doesn't look like an API key (they start with ecc1_)" }
+    if ($key -cnotmatch $keyPattern) {
+        throw "that key is not valid (a key is 73 characters: ecc1_ + 24 hex + _ + 43); copy the whole key from $api/dashboard"
+    }
     New-Item -ItemType Directory -Force (Split-Path $keyFile) | Out-Null
     [IO.File]::WriteAllText($keyFile, "$key`n", [Text.Encoding]::ASCII)
     & icacls $keyFile /inheritance:r /grant:r "${env:USERNAME}:F" | Out-Null
