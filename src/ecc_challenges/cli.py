@@ -22,6 +22,8 @@ import sys
 import urllib.error
 import urllib.request
 
+from .security import KEY_PATTERN
+
 DEFAULT_API = "https://ecc-challenges.com"
 DEFAULT_KEY_FILE = "~/.config/ecc-challenges/api-key"
 VERSION = "0.1.0"
@@ -36,6 +38,24 @@ def key_path(args) -> Path:
     return Path(args.key_file).expanduser()
 
 
+def key_shape_problem(value: str) -> str | None:
+    """Why *value* is not a well-formed key, or None when it is.
+
+    Keys are shown once, so a file that does not hold the exact 73-character
+    shape is a truncated or mistyped copy; say that instead of letting the
+    gateway reject it with a bare 401.
+    """
+    if KEY_PATTERN.fullmatch(value):
+        return None
+    if not value:
+        return "it is empty"
+    if not value.startswith("ecc1_"):
+        return "it does not start with ecc1_"
+    if len(value) != 73:
+        return f"it has {len(value)} characters; a key has exactly 73"
+    return "it has the wrong characters; a key is ecc1_ + 24 hex + _ + 43 urlsafe"
+
+
 def load_key(args) -> str:
     path = key_path(args)
     try:
@@ -45,10 +65,10 @@ def load_key(args) -> str:
                        f"{args.api_url}/dashboard") from None
     except OSError as exc:
         raise CliError(f"cannot read {path}: {exc.strerror or exc}") from None
-    if not value:
-        raise CliError(f"{path} is empty; run 'ecc login' or create a key on the dashboard")
-    if not value.startswith("ecc1_"):
-        raise CliError(f"{path} does not look like an API key (they start with ecc1_)")
+    problem = key_shape_problem(value)
+    if problem is not None:
+        raise CliError(f"{path} does not hold a valid API key ({problem}); run "
+                       f"'ecc login' or create one at {args.api_url}/dashboard")
     return value
 
 
@@ -170,8 +190,10 @@ def command_login(args) -> int:
     else:
         value = sys.stdin.read()
     value = "".join(value.split())
-    if not value.startswith("ecc1_"):
-        raise CliError("that does not look like an API key (they start with ecc1_)")
+    problem = key_shape_problem(value)
+    if problem is not None:
+        raise CliError(f"that is not a valid API key ({problem}); copy the whole "
+                       f"key from {args.api_url}/dashboard, it is shown only there")
     path = save_key(args, value)
     try:
         account = request(args, "GET", "/v1/account", key=value)["account"]

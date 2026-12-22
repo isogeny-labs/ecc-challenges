@@ -6,11 +6,14 @@
 #
 # Installs to ~/.local/ecc-challenges without root, asks for your API key once
 # (saved to ~/.config/ecc-challenges/api-key, mode 0600) and offers to start a
-# worker. Run it again to update. Settings: ECC_CAMPAIGN (default eccp-131),
-# ECC_PREFIX, ECC_STATE_DIR, ECC_REF (git ref, default tested release), ECC_START=no.
-# Needs curl, tar, python3 3.10+ and a C++17 compiler; this script names the
-# packages to install if one is missing. Source: deploy/native/install.sh at
-# https://github.com/isogeny-labs/ecc-challenges
+# worker. It sets the worker up as a per-user service (launchd on macOS,
+# systemd --user on Linux) so starting, stopping and reading logs are short
+# commands; where no user service manager exists it prints the start command
+# instead. Run it again to update. Settings: ECC_CAMPAIGN (default eccp-131),
+# ECC_PREFIX, ECC_STATE_DIR, ECC_REF (git ref, default tested release),
+# ECC_START=no. Needs curl, tar, python3 3.10+ and a C++17 compiler; this
+# script names the packages to install if one is missing. Source:
+# deploy/native/install.sh at https://github.com/isogeny-labs/ecc-challenges
 set -eu
 
 repo=isogeny-labs/ecc-challenges
@@ -24,6 +27,40 @@ os=$(uname -s)
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+# The campaign names the service unit and the launchd label, so it must be a
+# usable name before anything is written under those names.
+case "$campaign" in
+  *[!a-zA-Z0-9_-]* | "") die "ECC_CAMPAIGN=$campaign is not a usable campaign name" ;;
+esac
+
+# KEY-CHECK-BEGIN: tests/test_installer.py extracts and runs this block.
+# key_problem prints why its argument is not a usable API key and exits 1; a
+# well-formed key prints nothing and exits 0. The pattern is the key wire
+# format of src/ecc_challenges/security.py (KEY_PATTERN); the drift test in
+# tests/test_installer.py keeps this copy in step with it and with the
+# worker's own check, so a format change cannot pass the installer and then
+# kill the worker.
+key_problem() {
+  printf '%s' "$1" | "$PYTHON" -c '
+import re, sys
+key = sys.stdin.read().strip()
+pattern = re.compile(r"ecc1_[0-9a-f]{24}_[A-Za-z0-9_-]{43}")
+if pattern.fullmatch(key):
+    sys.exit(0)
+if not key:
+    print("it is empty")
+elif not key.startswith("ecc1_"):
+    print("it does not start with ecc1_")
+elif len(key) != 73:
+    print(f"it has {len(key)} characters; a key has exactly 73")
+else:
+    print("it has the wrong characters; a key is ecc1_ + 24 hex digits + _ + 43 urlsafe characters")
+sys.exit(1)
+'
+}
+# KEY-CHECK-END
+
 # stdin is this script when piped from curl, so questions go to the terminal.
 tty=no
 if [ -r /dev/tty ] && [ -w /dev/tty ] && (: </dev/tty) 2>/dev/null; then tty=yes; fi
@@ -79,29 +116,139 @@ sh "$work/deploy/native/install.sh" --prefix "$prefix" --no-systemd >"$work/buil
 }
 grep -E '"(backends|metal_devices|cuda_devices)"' "$work/build.log" 2>/dev/null || true
 
+# A saved key the worker would reject is as bad as no key: say so here, where
+# the fix is obvious, instead of dying with a ValueError at the first start.
+# Keys are shown once, so a wrong-length file is a truncated copy of a key
+# that still exists; name the defect and offer to save a fresh one.
+need_key=no
 if [ ! -s "$keyfile" ]; then
   [ "$tty" = yes ] || die "no API key at $keyfile; create one at $api/dashboard, save it there and run this again"
+  need_key=yes
+elif ! problem=$(key_problem "$(cat "$keyfile")"); then
+  say "the saved key in $keyfile is not valid: $problem"
+  [ "$tty" = yes ] || die "create a key at $api/dashboard, save it to $keyfile (chmod 600) and run this again"
+  need_key=yes
+fi
+if [ "$need_key" = yes ]; then
   say "paste the API key from $api/dashboard (input is hidden), then press Enter"
   stty -echo </dev/tty 2>/dev/null || true
   IFS= read -r key </dev/tty || key=
   stty echo </dev/tty 2>/dev/null || true
   echo
   key=$(printf '%s' "$key" | tr -d '[:space:]')
-  case "$key" in ecc1_*) ;; *) die "that doesn't look like an API key (they start with ecc1_)" ;; esac
+  if ! problem=$(key_problem "$key"); then
+    die "that key is not valid: $problem; create a fresh one at $api/dashboard and run this again"
+  fi
   mkdir -p "$(dirname "$keyfile")"
   (umask 077; printf '%s\n' "$key" >"$keyfile")
+  chmod 600 "$keyfile"
   say "saved the key to $keyfile"
 fi
 
 mkdir -p "$state"
-run="ECC_CAMPAIGN=$campaign ECC_STATE_DIR=\"$state\" ECC_API_KEY_FILE=\"$keyfile\" \"$prefix/bin/ecc-worker\""
-cat <<NEXT
+
+# Run the worker as a per-user service when the platform has one: launchd on
+# macOS, systemd --user on Linux, both without root. The service survives
+# logout and reboot, and start/stop/logs become short commands. Without a
+# user service manager, keep the old behaviour: print the start command.
+service=          # launchctl target (macOS) or systemd unit name (Linux)
+foreground=yes    # no service manager: run the worker in this terminal
+case "$os" in
+  Darwin)
+    label="com.ecc-challenges.worker.$campaign"
+    log="$HOME/Library/Logs/$label.log"
+    plist="$work/$label.plist"
+    # Fill the repo's launchd template: state directory, log file, label and
+    # campaign. Replacement order matters: the state path and the label are
+    # filled before the remaining @HOME@/@PREFIX@ placeholders.
+    "$PYTHON" - "$work/deploy/launchd/com.ecc-challenges.worker.plist" "$plist" \
+        "$prefix" "$HOME" "$campaign" "$state" "$label" <<'PY'
+import sys
+src, dst, prefix, home, campaign, state, label = sys.argv[1:8]
+text = open(src).read()
+text = text.replace("@HOME@/ecc-data/eccp-131", state)
+text = text.replace("ecc-worker.log", f"{label}.log")
+text = text.replace("<string>com.ecc-challenges.worker</string>", f"<string>{label}</string>")
+text = text.replace("<string>eccp-131</string>", f"<string>{campaign}</string>")
+text = text.replace("@PREFIX@", prefix).replace("@HOME@", home)
+# The template changed shape and a replacement silently did nothing: fail
+# loudly rather than install a plist for the wrong campaign or state.
+assert "@HOME@" not in text and "@PREFIX@" not in text, "launchd template placeholders left"
+assert f"<string>{campaign}</string>" in text, "launchd template campaign not filled"
+open(dst, "w").write(text)
+PY
+    service="gui/$(id -u)/$label"
+    foreground=no
+    ;;
+  Linux)
+    if systemctl --user show-environment >/dev/null 2>&1; then
+      service="ecc-worker-$campaign"
+      mkdir -p "$HOME/.config/systemd/user"
+      cat > "$HOME/.config/systemd/user/$service.service" <<UNIT
+[Unit]
+Description=ECC Challenges worker ($campaign)
+Documentation=https://github.com/isogeny-labs/ecc-challenges/blob/main/docs/running-a-worker.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+ExecStart=$prefix/bin/ecc-worker
+Environment="ECC_CAMPAIGN=$campaign"
+Environment="ECC_STATE_DIR=$state"
+Environment="ECC_API_KEY_FILE=$keyfile"
+# SIGTERM: the worker finishes its round, uploads and saves.
+KillSignal=SIGTERM
+TimeoutStopSec=150
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target
+UNIT
+      systemctl --user daemon-reload
+      foreground=no
+    fi
+    ;;
+esac
+
+if [ "$foreground" = yes ]; then
+  run="ECC_CAMPAIGN=$campaign ECC_STATE_DIR=\"$state\" ECC_API_KEY_FILE=\"$keyfile\" \"$prefix/bin/ecc-worker\""
+  cat <<NEXT
 
 Installed. Start a worker any time with:
   $run
 Stop it with Ctrl-C: it finishes its round, uploads and saves. Keep
 $state; the run resumes from it.
 NEXT
+else
+  cat <<NEXT
+
+Installed. The worker for $campaign is set up as a per-user background
+service: it survives logout and reboot. Keep $state; the run resumes from it.
+NEXT
+  case "$os" in
+    Darwin)
+      cat <<NEXT
+  stop:   launchctl bootout $service   (finishes its round, uploads and saves)
+  start:  launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/$label.plist"
+  logs:   tail -F $log
+  remove: launchctl bootout $service && rm "$HOME/Library/LaunchAgents/$label.plist"
+NEXT
+      ;;
+    Linux)
+      cat <<NEXT
+  stop:   systemctl --user stop $service   (finishes its round, uploads and saves)
+  start:  systemctl --user start $service
+  logs:   journalctl --user -fu $service
+  remove: systemctl --user disable --now $service && rm "$HOME/.config/systemd/user/$service.service" && systemctl --user daemon-reload
+NEXT
+      if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ]; then
+        echo "  note:   run 'sudo loginctl enable-linger $(id -un)' so the service also starts at boot"
+      fi
+      ;;
+  esac
+fi
 
 if ! curl -fsS "$api/v1/campaigns" 2>/dev/null | tr -d ' \n' | grep -q '"multicurve_enabled":true'; then
   cat <<NOTE
@@ -116,7 +263,39 @@ fi
 [ "$tty" = yes ] && [ "${ECC_START:-ask}" != no ] || exit 0
 printf 'Start the worker now? [Y/n] ' >/dev/tty
 IFS= read -r answer </dev/tty || answer=n
-case "$answer" in [nN]*) exit 0 ;; esac
-trap - EXIT INT TERM
-rm -rf "$work"
-ECC_CAMPAIGN=$campaign ECC_STATE_DIR=$state ECC_API_KEY_FILE=$keyfile exec "$prefix/bin/ecc-worker" </dev/tty
+case "$answer" in [nN]*)
+  if [ "$foreground" = no ] && [ "$os" = Darwin ]; then
+    echo "Enable the service at your next login with:"
+    echo "  mkdir -p \"$HOME/Library/LaunchAgents\""
+    echo "  cp \"$plist\" \"$HOME/Library/LaunchAgents/\""
+    echo "  launchctl bootstrap gui/$(id -u) \"$HOME/Library/LaunchAgents/$label.plist\""
+  fi
+  exit 0 ;;
+esac
+
+case "$os" in
+  Darwin)
+    # bootout first so an update replaces a running instance; both commands
+    # keep the saved state (bootout lets the worker finish, upload and save).
+    launchctl bootout "$service" 2>/dev/null || true
+    mkdir -p "$HOME/Library/LaunchAgents"
+    cp "$plist" "$HOME/Library/LaunchAgents/"
+    launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$label.plist"
+    follow="tail -F $log"
+    ;;
+  Linux)
+    systemctl --user restart "$service"
+    systemctl --user enable "$service"
+    follow="journalctl --user -fu $service"
+    ;;
+  *)
+    trap - EXIT INT TERM
+    rm -rf "$work"
+    ECC_CAMPAIGN=$campaign ECC_STATE_DIR=$state ECC_API_KEY_FILE=$keyfile exec "$prefix/bin/ecc-worker" </dev/tty
+    ;;
+esac
+
+echo
+echo "The worker is running. Ctrl-C only detaches from the logs below; the"
+echo "service keeps running. Stop it with the stop command printed above."
+$follow

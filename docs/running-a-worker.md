@@ -46,9 +46,13 @@ irm https://ecc-challenges.com/install.ps1 | iex
 
 Both read `ECC_CAMPAIGN` (default `eccp-131`) from the environment, for
 example `curl -fsSL https://ecc-challenges.com/install.sh | ECC_CAMPAIGN=ecc2-131 sh`,
-and print the command that starts the worker again. They wrap the
-`deploy/native` installers described below; the scripts are in
-`src/ecc_challenges/install/`. Run the same command to update.
+validate the saved API key against the gateway's key format, and install the
+worker as a per-user service (launchd on macOS, systemd `--user` on Linux),
+printing the short commands to start, stop and read its logs. Where the
+platform has no user service manager they print the command that starts the
+worker in the foreground instead. They wrap the `deploy/native` installers
+described below; the scripts are in `src/ecc_challenges/install/`. Run the
+same command to update.
 
 ## Before you start
 
