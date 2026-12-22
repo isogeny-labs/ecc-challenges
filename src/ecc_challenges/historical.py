@@ -436,9 +436,15 @@ def load(conn, sink, log=print) -> dict:
 # -- backmatch -----------------------------------------------------------------
 
 def backmatch(conn, storage, log=print) -> dict:
-    """Write the campaign leads that batches indexed before the import missed. Idempotent."""
-    with conn.transaction():
-        return _backmatch(conn, storage, log)
+    """Write the campaign leads that batches indexed before the import missed.
+
+    Idempotent, and runs in the caller's autocommit mode (the import script
+    opens the connection with it): the match SELECT holds locks only while it
+    runs instead of for the whole job, each lead commits on its own, and an
+    interrupted run keeps the leads it already wrote. A re-run skips recorded
+    leads through the NOT EXISTS check in the query.
+    """
+    return _backmatch(conn, storage, log)
 
 
 def _backmatch(conn, storage, log) -> dict:
