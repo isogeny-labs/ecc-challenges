@@ -133,6 +133,16 @@ def test_challenge_details_link_to_adjacent_certicom_challenges():
             assert "/status#challenges" in page.hrefs
 
 
+@pytest.mark.parametrize("challenge", [item for item in CHALLENGES if item.solved_in_2009])
+def test_solved_results_link_back_to_challenge(challenge):
+    with TestClient(application(), base_url="https://ecc-challenges.com") as client:
+        response = client.get(f"/results/{challenge.id}")
+    assert response.status_code == 200
+    links = Links(response.text)
+    assert links.hrefs.count(f"/challenges/{challenge.id}") == 2
+    assert "/status#challenges" in links.hrefs
+
+
 def test_all_site_documentation_links_and_fragments_resolve():
     paths = ["/", "/status", "/docs", "/help", "/pollard-rho"]
     paths += [f"/challenges/{challenge.id}" for challenge in CHALLENGES]
