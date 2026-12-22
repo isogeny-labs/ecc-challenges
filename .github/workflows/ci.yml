@@ -62,31 +62,42 @@ jobs:
     if: ${{ ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ${{ vars.RUNS_ON || 'wrx90' }}
     timeout-minutes: 60
+    # Self-hosted runners share one Docker daemon, so each job tags its images
+    # with its own run and job name; a shared ":ci" tag was removed from under
+    # this job while cpu-arm64-image rebuilt the same name.
+    env:
+      TAG: ci-${{ github.run_id }}-${{ github.run_attempt }}-images
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: docker build -f Dockerfile.web -t ecc-challenges-web:ci .
-      - run: docker build -f Dockerfile.admin -t ecc-challenges-admin:ci .
-      - run: docker build -f Dockerfile.audit -t ecc-challenges-audit:ci .
-      - run: docker build -f worker/Dockerfile -t ecc-challenges-worker:ci .
-      - run: docker build -f worker/Dockerfile.cpu -t ecc-challenges-worker-cpu:ci .
-      - run: docker run --rm --entrypoint /opt/ecc/generic-engine ecc-challenges-worker:ci --self-test
-      - run: docker run --rm --entrypoint /opt/ecc/generic-engine-cpu ecc-challenges-worker:ci --self-test
+      - run: docker build -f Dockerfile.web -t "ecc-challenges-web:$TAG" .
+      - run: docker build -f Dockerfile.admin -t "ecc-challenges-admin:$TAG" .
+      - run: docker build -f Dockerfile.audit -t "ecc-challenges-audit:$TAG" .
+      - run: docker build -f worker/Dockerfile -t "ecc-challenges-worker:$TAG" .
+      - run: docker build -f worker/Dockerfile.cpu -t "ecc-challenges-worker-cpu:$TAG" .
+      - run: docker run --rm --entrypoint /opt/ecc/generic-engine "ecc-challenges-worker:$TAG" --self-test
+      - run: docker run --rm --entrypoint /opt/ecc/generic-engine-cpu "ecc-challenges-worker:$TAG" --self-test
       - name: Check all 24 curves in both final worker images
         run: |
-          for image in ecc-challenges-worker:ci ecc-challenges-worker-cpu:ci; do
+          for image in "ecc-challenges-worker:$TAG" "ecc-challenges-worker-cpu:$TAG"; do
             docker run --rm --network none -e ECC_BACKEND=cpu "$image" --check
           done
-      - run: docker run --rm --entrypoint /opt/ecc/generic-engine ecc-challenges-worker-cpu:ci --self-test
+      - run: docker run --rm --entrypoint /opt/ecc/generic-engine "ecc-challenges-worker-cpu:$TAG" --self-test
+      - if: always()
+        run: docker image rm -f "ecc-challenges-web:$TAG" "ecc-challenges-admin:$TAG" "ecc-challenges-audit:$TAG" "ecc-challenges-worker:$TAG" "ecc-challenges-worker-cpu:$TAG" || true
 
   cpu-arm64-image:
     if: ${{ ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ${{ vars.RUNS_ON || 'wrx90' }}
     timeout-minutes: 45
+    env:
+      TAG: ci-${{ github.run_id }}-${{ github.run_attempt }}-arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: docker build -f worker/Dockerfile.cpu -t ecc-challenges-worker-cpu:ci .
+      - run: docker build -f worker/Dockerfile.cpu -t "ecc-challenges-worker-cpu:$TAG" .
       - name: Check all 24 curves in the final ARM64 image
-        run: docker run --rm --network none -e ECC_BACKEND=cpu ecc-challenges-worker-cpu:ci --check
+        run: docker run --rm --network none -e ECC_BACKEND=cpu "ecc-challenges-worker-cpu:$TAG" --check
+      - if: always()
+        run: docker image rm -f "ecc-challenges-worker-cpu:$TAG" || true
 
   deploy:
     if: ${{ ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) }}
