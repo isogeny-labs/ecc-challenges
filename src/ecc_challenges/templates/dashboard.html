@@ -27,14 +27,22 @@
 {% include "_live.html" %}
 
 {% if issued %}
+{% set issued_campaign = selected_campaign if multicurve_enabled else "" %}
 <div class="panel alert gap-top" role="alert">
   <h3>Copy your new key now</h3>
-  <p class="muted">It is shown only once. Save it to a file only you can read:</p>
-  <div class="code secret">{{ issued }}</div>
-  <pre tabindex="0"><span class="c"># paste the key when prompted, then press Ctrl-D</span>
+  <p class="muted">It is shown only once. These commands carry it, so they work end to end: install the worker, save the key where only you can read it and offer to start.{% if issued_campaign %} Challenge: {{ names.get(issued_campaign, issued_campaign) }} (change it in step 2 before creating a key).{% endif %}</p>
+  <h4>Linux or macOS, in Terminal</h4>
+  <pre tabindex="0">curl -fsSL https://ecc-challenges.com/install.sh | {% if issued_campaign %}ECC_CAMPAIGN={{ issued_campaign }} {% endif %}ECC_API_KEY={{ issued }} sh</pre>
+  <h4>Windows, in PowerShell</h4>
+  <pre tabindex="0">{% if issued_campaign %}$env:ECC_CAMPAIGN = '{{ issued_campaign }}'; {% endif %}$env:ECC_API_KEY = '{{ issued }}'; irm https://ecc-challenges.com/install.ps1 | iex</pre>
+  <details>
+    <summary>Key only, for Docker and other setups</summary>
+    <div class="code secret">{{ issued }}</div>
+    <pre tabindex="0"><span class="c"># paste the key when prompted, then press Ctrl-D</span>
 mkdir -p ~/.config/ecc-challenges
 (umask 077; cat > ~/.config/ecc-challenges/api-key)</pre>
-  <p class="note">The one-line installers in step 2 ask for the key and save it for you.</p>
+  </details>
+  <p class="note">The installer saves the key to <code>~/.config/ecc-challenges/api-key</code> and drops it from the environment before the worker starts. The command stays in your shell history; on a shared machine, run <code>history -c</code> afterwards or revoke the key here when you are done.</p>
 </div>
 {% endif %}
 
@@ -214,7 +222,7 @@ xcode-select --install
 curl -fsSL https://ecc-challenges.com/install.sh | {{ sh_env }}sh</pre>
       <ul class="plain note">
         <li>Needs Python 3.10 or newer from <a href="https://www.python.org/downloads/macos/">python.org</a> or <code>brew install python</code>; the <code>/usr/bin/python3</code> that ships with macOS can be older.</li>
-        <li>The installer asks for your key, saves it to <code>~/.config/ecc-challenges/api-key</code> and offers to start the worker. Stop it with Ctrl-C; run the printed command to start it again.</li>
+        <li>The installer asks for your key (or takes it from <code>ECC_API_KEY</code>, as the command shown when a key is created does), saves it to <code>~/.config/ecc-challenges/api-key</code> and offers to start the worker. Stop it with Ctrl-C; run the printed command to start it again.</li>
         <li>To keep it running in the background, load the launchd agent the installer writes: see <a href="/docs/running-a-worker#macos">macOS setup</a>.</li>
       </ul>
       {{ native_off }}
@@ -230,7 +238,7 @@ winget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--quie
 
 <span class="c"># then, in a new PowerShell window</span>
 {{ ps_env }}irm https://ecc-challenges.com/install.ps1 | iex</pre>
-      <p class="note">The installer asks for your key, saves it where only you can read it and offers to start the worker. Stop it with Ctrl-C.</p>
+      <p class="note">The installer asks for your key (or takes it from <code>$env:ECC_API_KEY</code>, as the command shown when a key is created does), saves it where only you can read it and offers to start the worker. Stop it with Ctrl-C.</p>
       {{ native_off }}
       <h3>NVIDIA GPU, with Docker Desktop</h3>
       <p class="muted">Install <a href="https://docs.docker.com/desktop/features/gpu/">Docker Desktop with the WSL 2 backend</a> and a current NVIDIA driver. Then open an Ubuntu (WSL) terminal, save your key to <code>~/.config/ecc-challenges/api-key</code> and run the Docker command from the Linux tab.</p>

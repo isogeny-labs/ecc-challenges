@@ -5,8 +5,9 @@
 # Installs to %LOCALAPPDATA%\ecc-challenges, asks for your API key once (saved
 # to %USERPROFILE%\.config\ecc-challenges\api-key, readable only by you) and
 # offers to start a worker. Run it again to update. Settings, as environment
-# variables: ECC_CAMPAIGN (default eccp-131), ECC_STATE_DIR, ECC_REF (git ref,
-# default tested release), ECC_START=no. Needs Python 3.10+, CMake and the Visual Studio
+# variables: ECC_CAMPAIGN (default eccp-131), ECC_API_KEY (saves the key without
+# prompting; the dashboard's copy-ready command sets it), ECC_STATE_DIR, ECC_REF
+# (git ref, default tested release), ECC_START=no. Needs Python 3.10+, CMake and the Visual Studio
 # 2022 C++ build tools; this script prints the winget commands if one is
 # missing. Source: deploy\native\install.ps1 at
 # https://github.com/isogeny-labs/ecc-challenges
@@ -71,15 +72,31 @@ try {
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 }
 
-if (-not (Test-Path $keyFile) -or -not (Get-Item $keyFile).Length) {
+# The worker checks the same shape: ecc1_, 24 hex digits, _, 43 URL-safe characters.
+$keyShape = '^ecc1_[0-9a-f]{24}_[A-Za-z0-9_-]{43}$'
+function Save-Key([string]$Key) {
+    New-Item -ItemType Directory -Force (Split-Path $keyFile) | Out-Null
+    [IO.File]::WriteAllText($keyFile, "$Key`n", [Text.Encoding]::ASCII)
+    & icacls $keyFile /inheritance:r /grant:r "${env:USERNAME}:F" | Out-Null
+    Say "saved the key to $keyFile"
+}
+$haveKey = (Test-Path $keyFile) -and (Get-Item $keyFile).Length -and
+    (([IO.File]::ReadAllText($keyFile) -replace '\s', '') -cmatch $keyShape)
+if ($env:ECC_API_KEY) {
+    # Copy-ready command from the dashboard: save the key, then hand the worker
+    # the file only (it refuses a key given both ways).
+    $key = $env:ECC_API_KEY -replace '\s', ''
+    if ($key -cnotmatch $keyShape) { throw "ECC_API_KEY is not a valid API key (ecc1_..., 72 characters); copy it again from $api/dashboard" }
+    Save-Key $key
+    Remove-Item Env:ECC_API_KEY
+} elseif (-not $haveKey) {
+    if ((Test-Path $keyFile) -and (Get-Item $keyFile).Length) { Say "the key in $keyFile is not valid; it will be replaced" }
     Say "paste the API key from $api/dashboard (input is hidden), then press Enter"
     $secure = Read-Host -AsSecureString 'API key'
     $key = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)).Trim()
     if ($key -notlike 'ecc1_*') { throw "that doesn't look like an API key (they start with ecc1_)" }
-    New-Item -ItemType Directory -Force (Split-Path $keyFile) | Out-Null
-    [IO.File]::WriteAllText($keyFile, "$key`n", [Text.Encoding]::ASCII)
-    & icacls $keyFile /inheritance:r /grant:r "${env:USERNAME}:F" | Out-Null
-    Say "saved the key to $keyFile"
+    if ($key -cnotmatch $keyShape) { throw "that key is incomplete (ecc1_..., 72 characters); copy it again from $api/dashboard" }
+    Save-Key $key
 }
 
 New-Item -ItemType Directory -Force $state | Out-Null

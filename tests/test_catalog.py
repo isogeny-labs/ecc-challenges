@@ -383,6 +383,32 @@ def test_dashboard_shows_setup_for_each_system():
         assert "ecc-challenges-worker-cpu@sha256:" in page
 
 
+def test_new_key_panel_gives_end_to_end_commands_with_the_key():
+    from starlette.requests import Request
+    from ecc_challenges.app import TEMPLATES
+
+    request = Request({"type": "http", "method": "POST", "path": "/keys", "query_string": b"",
+                       "headers": [], "session": {"github_id": 1},
+                       "scheme": "https", "server": ("ecc-challenges.com", 443)})
+    key = "ecc1_" + "0123456789abcdef01234567" + "_" + "A" * 43
+    for enabled in (False, True):
+        page = TEMPLATES.get_template("dashboard.html").render(
+            request=request, login="me", keys=[], csrf="x", issued=key, challenges=CHALLENGES,
+            worker_image="example.invalid/image@sha256:" + "a" * 64, multicurve_enabled=enabled,
+            cpu_worker_image="", selected_campaign="ecc2k-130", client_os="macos", activity=None,
+            names={"ecc2k-130": "ECC2K-130"})
+        campaign = "ECC_CAMPAIGN=ecc2k-130 " if enabled else ""
+        assert (f"curl -fsSL https://ecc-challenges.com/install.sh | {campaign}ECC_API_KEY={key} sh"
+                in page)
+        ps_campaign = "$env:ECC_CAMPAIGN = 'ecc2k-130'; " if enabled else ""
+        assert (f"{ps_campaign}$env:ECC_API_KEY = '{key}'; irm https://ecc-challenges.com/install.ps1 | iex"
+                in page)
+        assert ("Challenge: ECC2K-130" in page) is enabled
+        # The bare key stays available for Docker and other recipes.
+        assert f'<div class="code secret">{key}</div>' in page
+        assert "(umask 077; cat > ~/.config/ecc-challenges/api-key)" in page
+
+
 def test_sigma_thresholds_share_work_before_collision_probability():
     from ecc_challenges.work import Walk, progress, sigma_dp_log2
     walks = [Walk(weight, 1000, 24, sigma_dp_log2(weight), 60.81, "sigma")

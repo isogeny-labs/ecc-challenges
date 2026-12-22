@@ -1,0 +1,166 @@
+"""The one-line installer handles the API key end to end.
+
+install.sh is run for real in a sandbox: a fake ``curl`` on PATH serves a
+tarball whose ``deploy/native/install.sh`` is a stub that installs a stub
+worker, and answers the campaigns probe. HOME points at a temporary
+directory, so the key file and state directory land there.
+"""
+
+from __future__ import annotations
+
+import os
+import pty
+import select
+import stat
+import subprocess
+import sys
+import tarfile
+import textwrap
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+INSTALLER = ROOT / "src/ecc_challenges/install/install.sh"
+KEY = "ecc1_" + "0123456789abcdef01234567" + "_" + "A" * 43
+STUB_WORKER = textwrap.dedent("""\
+    #!/bin/sh
+    echo "stub-worker ECC_API_KEY=${ECC_API_KEY-unset} ECC_API_KEY_FILE=$ECC_API_KEY_FILE ECC_CAMPAIGN=$ECC_CAMPAIGN"
+    exit 0
+    """)
+
+
+@pytest.fixture
+def sandbox(tmp_path: Path):
+    """A HOME, a fake curl and a source tarball with a stub native installer."""
+    home = tmp_path / "home"
+    home.mkdir()
+    source = tmp_path / "source" / "ecc-challenges"
+    native = source / "deploy/native"
+    native.mkdir(parents=True)
+    (native / "install.sh").write_text(textwrap.dedent("""\
+        #!/bin/sh
+        # stub of deploy/native/install.sh: --prefix P --no-systemd
+        set -eu
+        while [ $# -gt 0 ]; do case "$1" in --prefix) prefix=$2; shift 2 ;; *) shift ;; esac; done
+        mkdir -p "$prefix/bin"
+        cat > "$prefix/bin/ecc-worker" <<'EOF'
+        """) + STUB_WORKER + textwrap.dedent("""\
+        EOF
+        chmod 0755 "$prefix/bin/ecc-worker"
+        echo '{"backends":["cpu"]}'
+        """))
+    tarball = tmp_path / "source.tar.gz"
+    with tarfile.open(tarball, "w:gz") as tar:
+        tar.add(source, arcname="ecc-challenges-stub")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    curl = bin_dir / "curl"
+    curl.write_text(textwrap.dedent(f"""\
+        #!/bin/sh
+        # fake curl: the source tarball, or the campaigns probe
+        case "$*" in
+          *codeload*) cat "{tarball}" ;;
+          *campaigns*) cat "$HOME/campaigns.json" ;;
+          *) echo "unexpected curl $*" >&2; exit 99 ;;
+        esac
+        """))
+    curl.chmod(0o755)
+    (home / "campaigns.json").write_text('{"multicurve_enabled": false}')
+    env = {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(home),
+        "ECC_CAMPAIGN": "eccp-131", "PYTHON": sys.executable,
+    }
+    return home, env
+
+
+def run_installer(env: dict[str, str], **extra: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["sh", str(INSTALLER)], env={**env, **extra}, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, timeout=60)
+
+
+def key_file(home: Path) -> Path:
+    return home / ".config/ecc-challenges/api-key"
+
+
+def test_env_key_is_validated_saved_privately_and_not_prompted_for(sandbox):
+    home, env = sandbox
+    result = run_installer(env, ECC_API_KEY=f" {KEY}\n")
+    assert result.returncode == 0, result.stderr
+    assert "paste the API key" not in result.stdout
+    assert f"saved the key to {key_file(home)}" in result.stdout
+    assert key_file(home).read_text() == KEY + "\n"
+    assert stat.S_IMODE(key_file(home).stat().st_mode) == 0o600
+    assert f'ECC_API_KEY_FILE="{key_file(home)}"' in result.stdout
+
+
+def test_env_key_replaces_a_stale_key_file(sandbox):
+    home, env = sandbox
+    key_file(home).parent.mkdir(parents=True)
+    key_file(home).write_text("ecc1_truncated\n")
+    result = run_installer(env, ECC_API_KEY=KEY)
+    assert result.returncode == 0, result.stderr
+    assert key_file(home).read_text() == KEY + "\n"
+
+
+def test_malformed_env_key_is_refused_before_anything_is_saved(sandbox):
+    home, env = sandbox
+    result = run_installer(env, ECC_API_KEY="ecc1_not-a-key")
+    assert result.returncode == 1
+    assert "ECC_API_KEY is not a valid API key" in result.stderr
+    assert not key_file(home).exists()
+
+
+def test_stale_key_file_is_not_handed_to_the_worker_without_a_terminal(sandbox):
+    home, env = sandbox
+    key_file(home).parent.mkdir(parents=True)
+    key_file(home).write_text("ecc1_truncated\n")
+    result = run_installer(env)
+    assert result.returncode == 1
+    assert "is not valid; it will be replaced" in result.stdout
+    assert "no valid API key" in result.stderr
+    assert key_file(home).read_text() == "ecc1_truncated\n"
+
+
+def test_valid_key_file_is_kept(sandbox):
+    home, env = sandbox
+    key_file(home).parent.mkdir(parents=True)
+    key_file(home).write_text(KEY + "\n")
+    result = run_installer(env)
+    assert result.returncode == 0, result.stderr
+    assert "saved the key" not in result.stdout
+    assert key_file(home).read_text() == KEY + "\n"
+
+
+def test_worker_starts_with_the_key_file_only(sandbox):
+    """With a terminal, the installer starts the worker with ECC_API_KEY dropped
+    from the environment: the worker refuses a key given both ways."""
+    home, env = sandbox
+    (home / "campaigns.json").write_text('{"multicurve_enabled": true}')
+    pid, fd = pty.fork()
+    if pid == 0:  # pragma: no cover - child
+        os.execve("/bin/sh", ["sh", str(INSTALLER)], {**env, "ECC_API_KEY": KEY})
+    output = b""
+    answered = False
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        ready, _, _ = select.select([fd], [], [], 1)
+        if not ready:
+            continue
+        try:
+            chunk = os.read(fd, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        output += chunk
+        if not answered and b"Start the worker now?" in output:
+            os.write(fd, b"y\n")
+            answered = True
+    _, status = os.waitpid(pid, 0)
+    text = output.decode(errors="replace")
+    assert os.waitstatus_to_exitcode(status) == 0, text
+    assert answered, text
+    assert f"stub-worker ECC_API_KEY=unset ECC_API_KEY_FILE={key_file(home)} ECC_CAMPAIGN=eccp-131" in text
+    assert key_file(home).read_text() == KEY + "\n"

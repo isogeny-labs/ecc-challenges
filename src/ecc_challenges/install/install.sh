@@ -7,7 +7,9 @@
 # Installs to ~/.local/ecc-challenges without root, asks for your API key once
 # (saved to ~/.config/ecc-challenges/api-key, mode 0600) and offers to start a
 # worker. Run it again to update. Settings: ECC_CAMPAIGN (default eccp-131),
-# ECC_PREFIX, ECC_STATE_DIR, ECC_REF (git ref, default tested release), ECC_START=no.
+# ECC_API_KEY (saves the key without prompting; the dashboard's copy-ready
+# command sets it), ECC_PREFIX, ECC_STATE_DIR, ECC_REF (git ref, default tested
+# release), ECC_START=no.
 # Needs curl, tar, python3 3.10+ and a C++17 compiler; this script names the
 # packages to install if one is missing. Source: deploy/native/install.sh at
 # https://github.com/isogeny-labs/ecc-challenges
@@ -79,8 +81,30 @@ sh "$work/deploy/native/install.sh" --prefix "$prefix" --no-systemd >"$work/buil
 }
 grep -E '"(backends|metal_devices|cuda_devices)"' "$work/build.log" 2>/dev/null || true
 
-if [ ! -s "$keyfile" ]; then
-  [ "$tty" = yes ] || die "no API key at $keyfile; create one at $api/dashboard, save it there and run this again"
+# The worker checks the same shape: ecc1_, 24 hex digits, _, 43 URL-safe characters.
+valid_key() {
+  printf '%s' "$1" | LC_ALL=C grep -Eq '^ecc1_[0-9a-f]{24}_[A-Za-z0-9_-]{43}$'
+}
+save_key() {
+  mkdir -p "$(dirname "$keyfile")"
+  (umask 077; printf '%s\n' "$1" >"$keyfile")
+  chmod 0600 "$keyfile"
+  say "saved the key to $keyfile"
+}
+if [ -n "${ECC_API_KEY:-}" ]; then
+  # Copy-ready command from the dashboard: save the key, then hand the worker
+  # the file only (it refuses a key given both ways).
+  key=$(printf '%s' "$ECC_API_KEY" | tr -d '[:space:]')
+  valid_key "$key" || die "ECC_API_KEY is not a valid API key (ecc1_..., 72 characters); copy it again from $api/dashboard"
+  save_key "$key"
+  unset ECC_API_KEY
+elif [ -s "$keyfile" ] && valid_key "$(tr -d '[:space:]' <"$keyfile")"; then
+  :
+else
+  if [ -s "$keyfile" ]; then
+    say "the key in $keyfile is not valid; it will be replaced"
+  fi
+  [ "$tty" = yes ] || die "no valid API key at $keyfile; create one at $api/dashboard and run its copy-ready command, or save the key there and run this again"
   say "paste the API key from $api/dashboard (input is hidden), then press Enter"
   stty -echo </dev/tty 2>/dev/null || true
   IFS= read -r key </dev/tty || key=
@@ -88,9 +112,8 @@ if [ ! -s "$keyfile" ]; then
   echo
   key=$(printf '%s' "$key" | tr -d '[:space:]')
   case "$key" in ecc1_*) ;; *) die "that doesn't look like an API key (they start with ecc1_)" ;; esac
-  mkdir -p "$(dirname "$keyfile")"
-  (umask 077; printf '%s\n' "$key" >"$keyfile")
-  say "saved the key to $keyfile"
+  valid_key "$key" || die "that key is incomplete (ecc1_..., 72 characters); copy it again from $api/dashboard"
+  save_key "$key"
 fi
 
 mkdir -p "$state"
