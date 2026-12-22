@@ -2,8 +2,11 @@
 
 These endpoints mirror the signed-in dashboard: list keys and runs, create and
 revoke keys, read a run's verification detail and choose the leaderboard
-listing. A worker key can call them, so contributors can manage an account from
-a terminal without a browser session. No endpoint returns another key's secret.
+listing. Any key can read them, so contributors can manage an account from a
+terminal without a browser session, but creating and revoking keys needs a key
+with the ``account`` scope: a ``worker`` key stolen from a worker host must not
+be able to mint a replacement or revoke the account's other keys (security
+review 2026-12, finding 1). No endpoint returns another key's secret.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from .security import DEFAULT_KEY_SCOPE, KEY_SCOPES
 from .service import Rejected
 
 BODY_LIMIT = 4096
@@ -106,6 +110,13 @@ def create_router(service, leaderboard_reader, *, multicurve_enabled: bool) -> A
     async def key_for(request: Request) -> dict:
         return await run_in_threadpool(service.authenticate, _bearer(request))
 
+    async def account_key_for(request: Request) -> dict:
+        """Authenticate and require the ``account`` scope (key management)."""
+        key = await key_for(request)
+        if key.get("scope") != "account":
+            raise Rejected(403, "an account-scoped key is required to manage keys")
+        return key
+
     @router.get("")
     async def account(request: Request):
         key = await key_for(request)
@@ -123,16 +134,20 @@ def create_router(service, leaderboard_reader, *, multicurve_enabled: bool) -> A
 
     @router.post("/keys")
     async def create_key(request: Request):
-        key = await key_for(request)
-        value = await _json(request, {"label"})
+        key = await account_key_for(request)
+        value = await _json(request, {"label"}, frozenset({"scope"}))
         if not isinstance(value["label"], str):
             raise Rejected(400, "label must be a string")
-        secret = await run_in_threadpool(service.create_key, key["account_id"], value["label"])
-        return _response({"key": secret}, 201)
+        scope = value.get("scope", DEFAULT_KEY_SCOPE)
+        if scope not in KEY_SCOPES:
+            raise Rejected(400, "scope must be worker or account")
+        secret = await run_in_threadpool(service.create_key, key["account_id"], value["label"],
+                                         scope)
+        return _response({"key": secret, "scope": scope}, 201)
 
     @router.post("/keys/{key_id}/revoke")
     async def revoke_key(request: Request, key_id: str):
-        key = await key_for(request)
+        key = await account_key_for(request)
         await _body(request, 0)
         await run_in_threadpool(service.revoke_key, key["account_id"], key_id)
         return _response({"revoked": key_id})

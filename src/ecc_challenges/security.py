@@ -7,6 +7,11 @@ import hmac
 import re
 import secrets
 
+# Key scopes. A worker key registers runs, uploads, heartbeats and reads the
+# account; an account key may also create and revoke keys. The dashboard and the
+# CLI issue worker keys unless asked for an account key.
+KEY_SCOPES = ("worker", "account")
+DEFAULT_KEY_SCOPE = "worker"
 KEY_PATTERN = re.compile(r"^ecc1_([0-9a-f]{24})_([A-Za-z0-9_-]{43})$")
 
 

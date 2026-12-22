@@ -26,9 +26,25 @@ Authorization: Bearer ecc1_0123456789abcdef012345_abCd...43chars...
 
 Keys have the form `ecc1_<24 hex key id>_<43-char urlsafe secret>` and are
 shown exactly once, at creation, on the [dashboard](/dashboard) or via
-`ecc-cli keys create`. A key is bound to one GitHub account; revoking it on
+`ecc keys create`. A key is bound to one GitHub account; revoking it on
 the dashboard takes effect immediately. Requests without a valid, unrevoked
 key get `401 {"error": "invalid API key"}`.
+
+**Scopes.** Every key has a scope, chosen when it is created and shown in the
+key list on the dashboard, in `ecc keys` and in `GET /v1/account/keys`:
+
+| Scope | May |
+| --- | --- |
+| `worker` (default) | register runs, commit uploads, send heartbeats, close its runs, and read the account: `GET /v1/account`, `/v1/account/keys`, `/v1/account/runs`, `/v1/account/runs/{protocol}/{id}`, `/v1/account/leaderboard` |
+| `account` | everything a worker key may, plus `POST /v1/account/keys` (create a key, with an optional `"scope"` of `worker` or `account`; the default is `worker`) and `POST /v1/account/keys/{id}/revoke` |
+
+A worker only needs a `worker` key, and that is what the dashboard and
+`ecc keys create` issue unless asked otherwise. A worker key that calls a
+key-management endpoint gets `403 {"error": "an account-scoped key is required
+to manage keys"}`, so a key copied from a worker host cannot mint a
+replacement or revoke the account's other keys. Keys created before scopes
+existed are `account` keys. The scope does not change the rate limits or the
+upload budget below.
 
 **Rate limiting.** Each authenticated request costs one token; uploads cost
 one token per 64 KiB of body (a 1 MiB batch costs 16). Each key holds at most

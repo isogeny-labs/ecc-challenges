@@ -54,7 +54,9 @@ and print the command that starts the worker again. They wrap the
 ## Before you start
 
 1. Sign in at [ecc-challenges.com](https://ecc-challenges.com) and create an
-   API key. Save it where only you can read it:
+   API key. The default scope, *worker*, is all a worker needs; it cannot
+   create or revoke keys, so a key copied from the machine does no more than
+   run workers. Save it where only you can read it:
 
    ```sh
    mkdir -p ~/.config/ecc-challenges
