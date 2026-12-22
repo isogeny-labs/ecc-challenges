@@ -1,44 +1,124 @@
 {% extends "base.html" %}
 {% block title %}Leaderboard · ECC Challenges{% endblock %}
 {% block description %}Contributors to the public ECC Challenges search, ranked overall and on each open curve by the estimated operations their workers have reported.{% endblock %}
+{% block page_styles %}
+    .standings [data-rank="1"]{--tone:var(--gold)}
+    .standings [data-rank="2"]{--tone:color-mix(in srgb,var(--ink) 60%,var(--teal))}
+    .standings [data-rank="3"]{--tone:var(--orange)}
+    .standings .rank{width:4em;text-align:center}
+    .standings td.rank{color:var(--tone);font-weight:650}
+    .standings td.contributor,.standings .challenges{white-space:normal;overflow-wrap:anywhere}
+    .standings .contributor{width:30%}
+    .standings .work-detail{white-space:normal}
+    .standings .challenges{width:24%;text-align:right}
+    .standings .challenges a{display:inline-block;color:var(--muted);font-size:.8rem;margin-left:.5em;text-decoration:none}
+    .standings .operations{font-weight:600}
+    .standings .unlisted{--tone:var(--faint);font-size:.85rem;color:var(--muted)}
+    .ranking-links{display:flex;gap:22px;align-items:baseline;justify-content:space-between}
+    .ranking-links h2{font:600 .96rem var(--sans);letter-spacing:0;padding-block:12px;margin:0;border-bottom:2px solid var(--accent)}
+    .ranking-links a,.challenge-board a.note{font-size:.87rem}
+    .board-index{list-style:none;display:flex;gap:5px 18px;flex-wrap:wrap;padding:0;font-size:.88rem}
+    .challenge-board{padding-block:12px;border-top:1px solid var(--line)}
+    .challenge-board:target{outline:2px solid var(--accent);outline-offset:5px}
+    .challenge-board .section-head{margin:0;align-items:center}
+    .challenge-board h3{font-size:1rem;margin:0}
+    .challenge-board .section-head p{font-size:.82rem}
+    .challenge-board .section-head>div{display:flex;align-items:baseline;gap:2px 12px;flex-wrap:wrap;flex:1 1 12em}
+    .challenge-board .section-head>a{flex:none}
+    @media (max-width:860px){
+      .standings th.num{white-space:normal}
+      .standings .contributor{width:26%}
+      #leaderboard-totals{grid-template-columns:repeat(3,1fr)}
+      #leaderboard-totals .stat{padding:8px;border:0}
+      #leaderboard-totals .stat+.stat{border-left:1px solid var(--line)}
+    }
+    @media (max-width:740px){
+      .standings tr{grid-template-columns:1.7rem 1fr 1fr .65fr}
+      .standings td.rank{width:auto;font-size:1rem}
+      .standings .contributor{grid-column:2/-1;width:auto}
+      .standings .operations{grid-column:2}
+      .standings td.num{text-align:left}
+      .standings .challenges{width:auto;grid-column:2/-1;text-align:left}
+      .standings .challenges a{margin:0 .6em 0 0}
+      .standings .unlisted td:empty{display:none}
+      .challenge-board .section-head{column-gap:8px}
+      .challenge-board .section-head>div{flex-basis:9em}
+    }
+    @media (max-width:520px){
+      #leaderboard-totals{grid-template-columns:1fr;gap:2px;padding:6px 0}
+      #leaderboard-totals .stat+.stat{border-left:0}
+      #leaderboard-totals .stat{display:flex;align-items:baseline;justify-content:space-between;padding:2px 0;border:0}
+      #leaderboard-totals dd{font-size:.98rem;margin:0;text-align:right}
+      #leaderboard-totals small{font-size:.7rem;max-width:47vw}
+      #leaderboard-totals dt{font-size:.8rem}
+    }
+{% endblock %}
+
+{% macro standings(group, overall=false) %}
+  <div class="table-wrap board-wrap" tabindex="0">
+    <table class="standings" aria-label="Contributors{% if not overall %} on {{ group.name }}{% endif %} by estimated operations">
+      <thead><tr>
+        <th class="rank">Rank</th><th>Contributor</th>
+        <th class="num">Estimated operations</th><th class="num">Points</th><th class="num">Runs</th>
+        {% if overall %}<th class="challenges">Challenges</th>{% endif %}
+      </tr></thead>
+      <tbody>
+      {% for entry in group.entries %}
+        <tr data-rank="{{ entry.rank }}">
+          <td class="rank">{{ entry.rank }}</td>
+          <td class="contributor"><a class="name" href="https://github.com/{{ entry.login }}" rel="nofollow noopener">{{ entry.login }}</a>
+            <small class="work-detail">Last active {{ entry.last_seen_at|ago if entry.last_seen_at else "—" }}</small>
+          </td>
+          <td class="num operations" data-label="Est. ops">{{ entry.operations_log2|pow2 }}</td>
+          <td class="num" data-label="Points">{{ "{:,}".format(entry.points) }}</td>
+          <td class="num" data-label="Runs">{{ entry.runs }}</td>
+          {% if overall %}<td class="challenges">{% for challenge in entry.challenges %}<a href="/challenges/{{ challenge }}">{{ names[challenge] }}</a>{% endfor %}</td>{% endif %}
+        </tr>
+      {% endfor %}
+      {% if group.hidden.accounts %}
+        <tr class="unlisted">
+          <td></td><td class="contributor">{{ "{:,}".format(group.hidden.accounts) }} contributor{{ "s" if group.hidden.accounts != 1 }} not listed</td>
+          <td class="num operations" data-label="Est. ops">{{ group.hidden.operations_log2|pow2 }}</td>
+          <td class="num" data-label="Points">{{ "{:,}".format(group.hidden.points) }}</td>
+          <td></td>{% if overall %}<td></td>{% endif %}
+        </tr>
+      {% endif %}
+      </tbody>
+    </table>
+  </div>
+{% endmacro %}
+
 {% block content %}
-<h1>Leaderboard</h1>
-<p class="lead">Contributors ranked by the estimated curve operations their workers have reported. The overall table counts every open challenge; the per-challenge tables show who is advancing each curve. Only contributors who chose to be listed appear by name.</p>
+<h1><em>Contributor</em> leaderboard</h1>
+<p class="snapshot-note">Ranked by estimated operations on open challenges. Only contributors who opt in appear by name.</p>
 {% if not board %}
 <div class="panel alert"><p>The leaderboard is unavailable right now. Live totals are on the <a href="/status">status page</a>.</p></div>
 {% else %}
-<dl class="stats" aria-label="Totals">
+<dl id="leaderboard-totals" class="stats" aria-label="Totals">
   <div class="stat"><dt>Listed contributors</dt><dd>{{ "{:,}".format(board.named_total) }}<small>{% if board.hidden.accounts %}and {{ "{:,}".format(board.hidden.accounts) }} not listed{% else %}everyone with work so far{% endif %}</small></dd></div>
-  <div class="stat"><dt>Estimated operations</dt><dd>{{ board.total_operations_log2|pow2 if board.total_operations_log2 is not none else "—" }}<small>all contributors, open challenges</small></dd></div>
+  <div class="stat"><dt>Estimated operations</dt><dd>{{ board.total_operations_log2|pow2 if board.total_operations_log2 is not none else "—" }}<small>all contributors</small></dd></div>
   <div class="stat"><dt>Challenges with work</dt><dd>{{ "{:,}".format(board.challenges|length) }}<small>of {{ open_total }} open challenges</small></dd></div>
 </dl>
-<section class="section" id="ranking">
-  <div class="section-head"><h2>Overall ranking</h2><p class="muted">Estimated curve operations on open challenges, highest first.</p></div>
+<section id="ranking">
+  <div class="ranking-links"><h2>Overall ranking</h2><a href="#by-challenge">By challenge ↓</a></div>
   {% if board.entries %}
-  <div class="table-wrap" tabindex="0"><table aria-label="Contributors by estimated operations">
-    <thead><tr><th class="num">Rank</th><th>Contributor</th><th class="num">Estimated operations</th><th class="num">Points</th><th class="num">Runs</th><th>Challenges</th><th>Last active</th></tr></thead>
-    <tbody>
-    {% for entry in board.entries %}
-      <tr><td class="num">{{ entry.rank }}</td><td><a href="https://github.com/{{ entry.login }}" rel="nofollow noopener">{{ entry.login }}</a></td><td class="num">{{ entry.operations_log2|pow2 }}</td><td class="num">{{ "{:,}".format(entry.points) }}</td><td class="num">{{ entry.runs }}</td><td>{% for challenge in entry.challenges %}<a href="/challenges/{{ challenge }}">{{ names[challenge] }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</td><td>{{ entry.last_seen_at|ago if entry.last_seen_at else "—" }}</td></tr>
-    {% endfor %}
-    {% if board.hidden.accounts %}
-      <tr class="muted"><td></td><td>{{ "{:,}".format(board.hidden.accounts) }} contributor{{ "s" if board.hidden.accounts != 1 }} not listed</td><td class="num">{{ board.hidden.operations_log2|pow2 }}</td><td class="num">{{ "{:,}".format(board.hidden.points) }}</td><td></td><td></td><td></td></tr>
-    {% endif %}
-    </tbody>
-  </table></div>
+    {{ standings(board, overall=true) }}
   {% else %}
-  <div class="panel"><p class="muted">No one is listed yet.{% if board.hidden.accounts %} {{ "{:,}".format(board.hidden.accounts) }} contributor{{ "s have" if board.hidden.accounts != 1 else " has" }} reported work without choosing to be listed.{% endif %}</p></div>
+    <p class="muted gap-top">No one is listed yet.{% if board.hidden.accounts %} {{ "{:,}".format(board.hidden.accounts) }} contributor{{ "s have" if board.hidden.accounts != 1 else " has" }} reported work without choosing to be listed.{% endif %}</p>
   {% endif %}
   <p class="table-note">A point's worth depends on its curve and threshold, so the ranking converts points to estimated rho steps, as the <a href="/pollard-rho#estimate">work estimate</a> on the status page does. An operation on a larger curve also costs more hardware time. Work on solved challenges, suspended runs and batches that failed their checks is left out. The table updates every few minutes.</p>
 </section>
 {% endif %}
 
 <section class="section" id="by-challenge">
-  <div class="section-head"><h2>By challenge</h2><p class="muted">Every open challenge has a section here; its table fills in once it has reported work. Rankings use the same estimated-operations measure as the overall table.</p></div>
+  <div class="section-head">
+    <h2>By challenge</h2>
+    {% if board %}<a class="note" href="#ranking">Overall ranking ↑</a>{% endif %}
+  </div>
   {% if board and board.challenges %}
   <ul class="board-index" aria-label="Challenge rankings">
     {% for entry in board.challenges.values() %}
-    <li><a href="#challenge-{{ entry.id }}">{{ entry.name }}</a><span class="muted">{{ entry.named_total + entry.hidden.accounts }} contributor{{ "s" if entry.named_total + entry.hidden.accounts != 1 }}</span></li>
+    <li><a href="#challenge-{{ entry.id }}">{{ entry.name }}</a> <span class="muted">({{ entry.named_total + entry.hidden.accounts }})</span></li>
     {% endfor %}
   </ul>
   {% endif %}
@@ -46,26 +126,13 @@
   {% set entry = board.challenges.get(id) if board else none %}
   <section class="challenge-board" id="challenge-{{ id }}">
     <div class="section-head">
-      <div><h3>{{ entry.name if entry else names[id] }}</h3><p class="muted">{% if entry %}{{ entry.field_bits }}-bit field · {{ entry.named_total }} listed{% if entry.hidden.accounts %}, {{ entry.hidden.accounts }} not listed{% endif %}{% elif board %}0 listed{% else %}ranking unavailable{% endif %}</p></div>
+      <div>
+        <h3>{{ names[id] }}</h3>
+        <p class="muted">{% if entry %}{{ entry.field_bits }}-bit field · {{ entry.named_total }} listed{% if entry.hidden.accounts %}, {{ entry.hidden.accounts }} not listed{% endif %}{% elif board %}No one has reported work on {{ names[id] }} yet.{% else %}Ranking unavailable{% endif %}</p>
+      </div>
       <a class="note" href="/challenges/{{ id }}">Challenge page</a>
     </div>
-    {% if entry and entry.entries %}
-    <div class="table-wrap" tabindex="0"><table aria-label="Contributors on {{ entry.name }} by estimated operations">
-      <thead><tr><th class="num">Rank</th><th>Contributor</th><th class="num">Estimated operations</th><th class="num">Points</th><th class="num">Runs</th><th>Last active</th></tr></thead>
-      <tbody>
-      {% for row in entry.entries %}
-        <tr><td class="num">{{ row.rank }}</td><td><a href="https://github.com/{{ row.login }}" rel="nofollow noopener">{{ row.login }}</a></td><td class="num">{{ row.operations_log2|pow2 }}</td><td class="num">{{ "{:,}".format(row.points) }}</td><td class="num">{{ row.runs }}</td><td>{{ row.last_seen_at|ago if row.last_seen_at else "—" }}</td></tr>
-      {% endfor %}
-      {% if entry.hidden.accounts %}
-        <tr class="muted"><td></td><td>{{ "{:,}".format(entry.hidden.accounts) }} contributor{{ "s" if entry.hidden.accounts != 1 }} not listed</td><td class="num">{{ entry.hidden.operations_log2|pow2 }}</td><td class="num">{{ "{:,}".format(entry.hidden.points) }}</td><td></td><td></td></tr>
-      {% endif %}
-      </tbody>
-    </table></div>
-    {% elif board %}
-    <div class="panel"><p class="muted">No one has reported work on {{ names[id] }} yet.</p></div>
-    {% else %}
-    <div class="panel"><p class="muted">The ranking for {{ names[id] }} is unavailable right now.</p></div>
-    {% endif %}
+    {% if entry and entry.entries %}{{ standings(entry) }}{% endif %}
   </section>
   {% endfor %}
   <p class="table-note">To appear here, open your <a href="/dashboard#leaderboard">dashboard</a> and choose to be listed. You can remove yourself at any time.</p>

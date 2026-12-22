@@ -1,17 +1,58 @@
 {% extends "base.html" %}
 {% import "_work.html" as work %}
 {% import "_names.html" as names %}
-{% block title %}Status · ECC Challenges{% endblock %}
+{% block title %}Live status · ECC Challenges{% endblock %}
 {% block description %}Live progress of the public ECC Challenges search: estimated work against each Certicom challenge, points per hour, active runs and queue depth.{% endblock %}
+{% block page_styles %}
+    #challenges:has([value=overview]:checked) .activity-only,
+    #challenges:has([value=activity]:checked) .challenge-status td:nth-child(2),
+    #challenges:has([value=activity]:checked) .overview-only{display:none}
+    .challenge-status tbody.solved tr:first-child{display:table-row}
+    .challenge-status .row-status{white-space:normal;max-width:14em}
+    .challenge-status .bar.mini{width:72px}
+    #status-live .alert{margin-top:10px}
+    #status-live .table-note{max-width:82ch}
+    #verification :is(th,td){white-space:normal;min-width:7rem;padding:8px;font-size:.83rem;letter-spacing:0}
+    #verification tbody th{background:none;white-space:nowrap}
+    #verification thead th{vertical-align:bottom}
+    .progress-card{border:0;border-radius:0}
+    .progress-card .top{flex-wrap:wrap;row-gap:4px}
+    @media (max-width:960px){
+      .challenge-status .bar.mini{display:block;margin:0 0 4px auto}
+      .challenge-status .identity{white-space:normal}
+      .challenge-status .name{white-space:nowrap}
+      .challenge-status .num{font-size:.82rem}
+      .challenge-status th.num{white-space:normal}
+    }
+    @media (min-width:741px) and (max-width:860px){
+      #status-totals .stats{grid-template-columns:repeat(4,minmax(0,1fr))}
+      #status-totals .stat+.stat{border:0;border-left:1px solid var(--line)}
+    }
+    @media (max-width:740px){
+      .challenge-status tr{grid-template-columns:2rem 1fr 1fr 1.35fr}
+      .challenge-status .identity{grid-column:1/4;grid-row:1}
+      .challenge-status .row-status{grid-column:4;grid-row:1;text-align:right}
+      .challenge-status td:nth-child(2){text-align:left}
+      .challenge-status td:nth-child(2)::before{content:"Bits";display:block;color:var(--muted);font-size:.71rem}
+      .challenge-status .bar.mini{display:none}
+      #challenges:has([value=activity]:checked) tr{grid-template-columns:repeat(3,minmax(0,1fr))}
+      #challenges:has([value=activity]:checked) td.num{text-align:left}
+      #challenges:has([value=overview]:checked) .not-started :is(.points,.progress){display:none}
+      .challenge-status .not-started .expected::before{display:inline;margin-right:6px}
+      .challenge-status .not-started td:nth-child(2){grid-column:1/3}
+      .challenge-status .not-started td:nth-child(2)::before{content:none}
+      .challenge-status .not-started td:nth-child(2)::after{content:" bits"}
+      .challenge-status .not-started .expected{grid-column:3/-1}
+      #status-totals .stat{padding:7px 8px}
+      #status-totals .stat dd small{font-size:.71rem}
+    }
+{% endblock %}
 {% block content %}
-<h1>Live status</h1>
+<h1 id="catalogue-title"><em>Live</em> status</h1>
 {% set imported = (snapshot.total_historical_points or 0) if snapshot else 0 %}
-<p class="lead">Counts for each challenge{% if imported %}, including the points imported from the earlier ECC2K-130 run{% endif %}. Figures update about once a minute while this page is open.</p>
 {% set live_as_of = snapshot.as_of if snapshot else none %}
 {% include "_live.html" %}
-<div id="status-live" data-live-region data-live-as-of="{{ live_as_of or '' }}">
-
-
+<div id="status-totals" data-live-region data-live-as-of="{{ live_as_of or '' }}">
 {% set v2 = snapshot and snapshot.compute_ready > 1 %}
 {% set open_rows = snapshot.campaigns|selectattr("received_points", "ne", none)|list if snapshot else [] %}
 {% set unsolved = challenges|rejectattr("solved_in_2009")|list|length %}
@@ -22,8 +63,65 @@
   <div class="stat"><dt>Points per hour</dt><dd>{% if snapshot %}{{ "{:,.0f}".format(snapshot.total_points_per_hour) }}{% else %}—{% endif %}<small>{{ snapshot.rate_window_hours if snapshot else 24 }} h average</small></dd></div>
   <div class="stat"><dt>Active runs</dt><dd>{% if snapshot %}{{ "{:,}".format(open_rows|sum(attribute="recent_runs_24h")) }}{% else %}—{% endif %}<small>seen in the last 24 hours</small></dd></div>
 </dl>
+</div>
+<section id="challenges">
+  <div class="catalogue-tools">
+    <div class="catalogue-filters" role="radiogroup" aria-label="Status columns">
+      <label><input type="radio" name="columns" value="overview" checked>Overview</label>
+      <label><input type="radio" name="columns" value="activity">Activity</label>
+    </div>
+    <a href="#verification">Verification ↓</a>
+  </div>
+  <div id="status-live" data-live-region>
+  {% if not snapshot %}<div class="panel alert gap-bottom"><p>Live counts are unavailable right now. The challenge list below is still accurate.</p></div>{% endif %}
+  <div class="table-wrap board-wrap" role="region" aria-labelledby="catalogue-title" tabindex="0"><table class="challenge-status">
+    <thead><tr>
+      <th>Challenge</th>
+      <th class="num overview-only">Bits</th>
+      <th class="num overview-only">Expected ops</th>
+      <th class="overview-only">Status</th>
+      <th class="num overview-only">Progress</th>
+      <th class="num activity-only">Points/h</th>
+      <th class="num activity-only">Runs</th>
+      <th class="num activity-only">Active 24 h</th>
+      <th class="num">Points</th>
+      {% if v2 %}<th class="num activity-only">Individually checked points</th>{% endif %}
+      <th class="num activity-only">Queued</th>
+    </tr></thead>
+    {% set rows = snapshot.campaigns if snapshot else challenges %}
+    {% for solved, group in rows|sort(attribute="family_order")|sort(attribute="field_bits")|groupby("solved_in_2009") %}
+    <tbody class="{{ 'solved' if solved else 'open' }}">
+    <tr><th scope="rowgroup" colspan="{{ 11 if v2 else 10 }}">{% if solved %}Solved<small>{{ group|length }} challenges, closed between 1997 and 2004</small>{% else %}Unsolved<small>{{ group|length }} challenges, smallest first</small>{% endif %}</th></tr>
+    {% for bits, sized in group|groupby("field_bits") %}
+    {{ names.size_row(bits, sized|map(attribute="id")|map("upper")|map("replace", "ECCP-", "ECCp-")|list, 11 if v2 else 10) }}
+    {% for challenge in sized %}
+      {% set row = challenge if snapshot else challenge.public() %}
+      {% set is_open = row.received_points is defined and row.received_points is not none %}
+      {% set state = "solved" if row.solved_in_2009 else "open" if is_open else "not-started" %}
+      {% set primary = row.including_historical or row if is_open else row %}
+      <tr class="{{ state }}">
+        <td class="identity" data-bits="{{ row.field_bits }}">{{ names.symbol(row) }}<a class="name" href="/{{ 'results' if row.solved_in_2009 else 'challenges' }}/{{ row.id }}">{{ row.name }}</a>{{ names.kind(row) }}</td>
+        <td class="num">{{ row.field_bits }}</td>
+        <td class="num overview-only expected" data-label="Est. ops" title="{{ row.estimated_operations_2009 or '' }} (Certicom 2009)">{{ work.expected(challenge) }}</td>
+        <td class="row-status overview-only">{% if row.solved_in_2009 %}{{ work.solved_status(row, row.name) }}{% elif is_open %}<a class="tag open" href="/challenges/{{ row.id }}">Accepting work</a>{% else %}<a class="tag" href="/challenges/{{ row.id }}">{{ "Not open yet" if snapshot else "Status unavailable" }}</a>{% endif %}</td>
+        <td class="num overview-only progress" data-label="Progress">{% if row.solved_in_2009 %}{{ work.solved(row) }}{% elif is_open %}<span class="bar mini" aria-hidden="true"><span style="width:{{ [primary.expected_work_percent or 0, 100]|min }}%"></span></span><span class="mono">{{ primary.expected_work_percent|percent }}</span>{% else %}—{% endif %}</td>
+        <td class="num activity-only" data-label="Points/h">{{ "{:,.0f}".format(row.points_per_hour) if is_open else "—" }}</td>
+        <td class="num activity-only" data-label="Runs">{{ "{:,}".format(row.total_runs) if is_open else "—" }}</td>
+        <td class="num activity-only" data-label="Active 24 h">{{ "{:,}".format(row.recent_runs_24h) if is_open else "—" }}</td>
+        <td class="num points" data-label="Points">{{ "{:,}".format(row.received_points + (row.historical_points or 0)) if is_open else "—" }}</td>
+        {% if v2 %}<td class="num activity-only" data-label="Checked points">{{ "{:,}".format(row.generic_verified_points) if row.generic_verified_points is not none else "—" }}</td>{% endif %}
+        <td class="num activity-only" data-label="Queued">{{ "{:,}".format(row.pending_batches) if is_open else "—" }}</td>
+      </tr>
+    {% endfor %}
+    {% endfor %}
+    </tbody>
+    {% endfor %}
+  </table></div>
+  <p class="table-note">Figures refresh about once a minute. Expected operations use Certicom’s 2009 estimates. {% if imported %}ECC2K-130's points include the {{ "{:,}".format(imported) }} imported from the earlier run; runs and queue cover this gateway only. {% endif %}A solved challenge is done: its published result closes it, and the test runs stored here do not change that. Solve dates and names are from section 6.1 of Certicom's 2009 challenge document. Machine-readable data: <a href="/v1/status">/v1/status</a>.</p>
+  </div>
+</section>
 
-{# Cards only for challenges being worked on; an all-zero card says nothing the table below doesn't. #}
+<div id="status-details" data-live-region>
 {% set ns = namespace(racing=[]) %}
 {% for row in open_rows|rejectattr("solved_in_2009") %}
   {% if (row.recent_runs_24h or 0) > 0 or (row.points_per_hour or 0) > 0 or (row.expected_work_percent or 0) >= 0.01 %}{% set ns.racing = ns.racing + [row] %}{% endif %}
@@ -37,7 +135,7 @@
   {% for row in racing|sort(attribute="estimated_work_operations", reverse=true) %}
     {% set est = row.including_historical or row %}
     {% set points = row.received_points + (row.historical_points or 0) %}
-    <article class="panel progress-card" aria-label="{{ row.name }} progress">
+    <article class="panel progress-card tinted" data-bits="{{ row.field_bits }}" aria-label="{{ row.name }} progress">
       <div class="top"><h3><span class="name mono">{{ row.name }}</span>{{ names.kind(row) }}</h3><span class="muted">of {{ row.expected_operations_log2|pow2 }} expected operations</span></div>
       <div class="progress-line primary">
         <div class="top"><span>Archived points<small>{{ est.estimated_work_log2|pow2 }} operations · {{ "{:,}".format(points) }} points</small></span><span class="pct">{{ est.expected_work_percent|percent }}</span></div>
@@ -55,44 +153,6 @@
   {% if waiting %}<p class="table-note">{{ waiting }} other open challenge{{ "" if waiting == 1 else "s" }} {{ "has" if waiting == 1 else "have" }} had no worker activity in the last 24 hours. Pick one on your <a href="/dashboard">dashboard</a> to start its search.</p>{% endif %}
 </section>
 {% endif %}
-
-<section class="section" id="challenges">
-  <div class="section-head"><h2 id="catalogue-title">By challenge</h2><p class="muted">Expected operations are Certicom's 2009 figures, shown as powers of two. Hover for the published value.</p></div>
-  {{ names.key() }}
-  {% if not snapshot %}<div class="panel alert gap-bottom"><p>Live counts are unavailable right now. The challenge list below is still accurate.</p></div>{% endif %}
-  <div class="table-wrap" role="region" aria-labelledby="catalogue-title" tabindex="0"><table class="challenge-status">
-    <thead><tr><th>Challenge</th><th class="num">Bits</th><th class="num">Expected ops</th><th>Status</th><th>Progress</th><th class="num">Points/h</th><th class="num">Runs</th><th class="num">Active 24 h</th><th class="num">Points</th>{% if v2 %}<th class="num">Individually checked points</th>{% endif %}<th class="num">Queued</th></tr></thead>
-    {% set rows = snapshot.campaigns if snapshot else challenges %}
-    {% for solved, group in rows|sort(attribute="family_order")|sort(attribute="field_bits")|groupby("solved_in_2009") %}
-    <tbody class="{{ 'solved' if solved else 'open' }}">
-    <tr><th scope="rowgroup" colspan="{{ 11 if v2 else 10 }}">{% if solved %}Solved<small>{{ group|length }} challenges, closed between 1997 and 2004</small>{% else %}Unsolved<small>{{ group|length }} challenges, smallest first</small>{% endif %}</th></tr>
-    {% for bits, sized in group|groupby("field_bits") %}
-    {{ names.size_row(bits, sized|map(attribute="id")|map("upper")|map("replace", "ECCP-", "ECCp-")|list, 11 if v2 else 10) }}
-    {% for challenge in sized %}
-      {% set row = challenge if snapshot else challenge.public() %}
-      {% set is_open = row.received_points is defined and row.received_points is not none %}
-      {% set state = "solved" if row.solved_in_2009 else "open" if is_open else "not-started" %}
-      {% set primary = row.including_historical or row if is_open else row %}
-      <tr class="{{ state }}">
-        <td><a class="name" href="/{{ 'results' if row.solved_in_2009 else 'challenges' }}/{{ row.id }}">{{ row.name }}</a>{{ names.kind(row) }}</td>
-        <td class="num">{{ row.field_bits }}</td>
-        <td class="num" title="{{ row.estimated_operations_2009 or '' }} (Certicom 2009)">{{ work.expected(challenge) }}</td>
-        <td>{% if row.solved_in_2009 %}{{ work.solved_status(row, row.name) }}{% elif is_open %}<a class="tag open" href="/challenges/{{ row.id }}">Accepting work</a>{% else %}<a class="tag" href="/challenges/{{ row.id }}">{{ "Not open yet" if snapshot else "Status unavailable" }}</a>{% endif %}</td>
-        <td>{% if row.solved_in_2009 %}{{ work.solved(row) }}{% elif is_open %}<span class="bar mini" aria-hidden="true"><span style="width:{{ [primary.expected_work_percent or 0, 100]|min }}%"></span></span><span class="mono">{{ primary.expected_work_percent|percent }}</span>{% else %}—{% endif %}</td>
-        <td class="num">{{ "{:,.0f}".format(row.points_per_hour) if is_open else "—" }}</td>
-        <td class="num">{{ "{:,}".format(row.total_runs) if is_open else "—" }}</td>
-        <td class="num">{{ "{:,}".format(row.recent_runs_24h) if is_open else "—" }}</td>
-        <td class="num">{{ "{:,}".format(row.received_points + (row.historical_points or 0)) if is_open else "—" }}</td>
-        {% if v2 %}<td class="num">{{ "{:,}".format(row.generic_verified_points) if row.generic_verified_points is not none else "—" }}</td>{% endif %}
-        <td class="num">{{ "{:,}".format(row.pending_batches) if is_open else "—" }}</td>
-      </tr>
-    {% endfor %}
-    {% endfor %}
-    </tbody>
-    {% endfor %}
-  </table></div>
-  <p class="table-note">{% if imported %}ECC2K-130's points include the {{ "{:,}".format(imported) }} imported from the earlier run; runs and queue cover this gateway only. {% endif %}A solved challenge is done: its published result closes it, and the test runs stored here do not change that. Solve dates and names are from section 6.1 of Certicom's 2009 challenge document. Machine-readable data: <a href="/v1/status">/v1/status</a>.</p>
-</section>
 
 <section class="section" id="verification">
   <div class="section-head"><h2>Verification and queue health</h2><p class="muted">Individual point checks and sampled replay are different checks.</p></div>
@@ -112,6 +172,7 @@
 <section class="section two" id="reading">
   <div>
     <h2>Reading these numbers</h2>
+    {{ names.key() }}
     <p class="muted">A point is counted once it is stored. {% if v2 %}Protocol 2 points are also checked one by one against the curve before they enter collision search; {% endif %}ECC2K-130 points from the original worker are checked by replaying sampled batches.</p>
     <p class="muted">Each distinguished point (DP) stands for the average walk length between two of them, so estimated work is points times that length. On the ECC2K-130 walk that is 2<sup>28.4</sup> at DP32, where DP32 means the x-coordinate has Hamming weight 32 or less. DP30 and DP34 runs use their own stored thresholds. The all-curve walk uses 2<sup>t</sup> for a threshold of t zero bits. The percentage compares that with the expected work of the walk being run. For ECC2K-130 that is Certicom's figure. The all-curve walk does not yet use the negation or Frobenius maps, so it expects √2 times Certicom's figure on most curves and √(2m) times on Koblitz curves over GF(2<sup>m</sup>). ECC2K-130's figures include the points imported from the earlier private run: they walk the same function and count toward the same collision. It is an estimate from point counts, not a count of verified steps.</p>
     <p class="muted">Rho is a random search, so 100% is not a finish line: a collision can arrive earlier or later. "Collision odds" is the probability that one would have appeared by now, 1 − e<sup>−π/4·x²</sup> for work fraction x (<a href="/pollard-rho#estimate">details</a>). Points per hour is averaged over the last {{ snapshot.rate_window_hours if snapshot else 24 }} hours because workers upload in large batches.</p>

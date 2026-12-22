@@ -57,6 +57,26 @@ for (const path of paths) {
   });
 }
 
+test('the catalogue opens on readable rows and filters by status from the keyboard', async ({page}) => {
+  await page.goto(origin + '/');
+  const board = page.getByRole('region', {name: /Certicom elliptic curve challenges/});
+  const rows = board.locator('a.name:visible');
+  await expect(rows).toHaveCount(24);
+  await expect(rows.nth(3)).toBeInViewport({ratio: 1});
+  await expect(board.locator('.row-status a').first()).toBeInViewport({ratio: 1});
+  expect(await board.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+  await page.getByRole('radio', {name: 'All (24)'}).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(rows).toHaveCount(14);
+  await expect(board.locator('a.name[href^="/results/"]:visible')).toHaveCount(0);
+  await page.keyboard.press('ArrowRight');
+  await expect(rows).toHaveCount(10);
+  await expect(board.locator('a.name[href^="/results/"]:visible')).toHaveCount(10);
+  await rows.first().click();
+  await expect(page).toHaveURL(/\/results\/ecc2-79$/);
+});
+
 test('menu and documentation links work with a keyboard', async ({page}) => {
   await page.goto(origin + '/');
   const menu = page.locator('.mobile-nav');
@@ -70,5 +90,39 @@ test('menu and documentation links work with a keyboard', async ({page}) => {
   await page.goto(origin + '/docs');
   await page.getByRole('link', {name: 'Contributing'}).first().click();
   await expect(page).toHaveURL(/\/docs\/contributing$/);
+  expect(page.unexpected).toEqual([]);
+});
+
+test('status keeps the selected columns when the table refreshes', async ({page}) => {
+  await page.goto(origin + '/status');
+  const table = page.locator('#status-live .board-wrap');
+  const first = table.locator('tr.open').first();
+  await expect(first.locator('.row-status')).toBeInViewport();
+  expect(await table.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.getByRole('radio', {name: 'Overview'}).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(first.locator('[data-label="Runs"]')).toBeVisible();
+  await expect(first.locator('.row-status')).toBeHidden();
+  expect(await table.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await table.evaluate(el => el.setAttribute('data-before-refresh', 'true'));
+  await page.getByRole('button', {name: 'Refresh now'}).click();
+  await expect(table).not.toHaveAttribute('data-before-refresh', 'true');
+  await expect(page.getByRole('radio', {name: 'Activity'})).toBeChecked();
+  await expect(first.locator('[data-label="Runs"]')).toBeVisible();
+  expect(page.unexpected).toEqual([]);
+});
+
+test('rankings keep contributor details and jump links on screen', async ({page}) => {
+  await page.goto(origin + '/leaderboard');
+  const overall = page.locator('#ranking .board-wrap');
+  await expect(overall.locator('a.name').first()).toBeInViewport();
+  await expect(overall.locator('.unlisted')).toContainText('1 contributor not listed');
+  await page.getByRole('link', {name: /By challenge/}).click();
+  await page.locator('.board-index').getByRole('link', {name: 'ECC2K-130'}).click();
+  await expect(page).toHaveURL(/#challenge-ecc2k-130$/);
+  await expect(page.locator('#challenge-ecc2k-130 .name').first()).toBeInViewport();
+  expect(await page.locator('.board-wrap').evaluateAll(
+    tables => tables.every(el => el.scrollWidth <= el.clientWidth)
+  )).toBe(true);
   expect(page.unexpected).toEqual([]);
 });
