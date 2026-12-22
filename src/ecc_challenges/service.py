@@ -376,13 +376,19 @@ class Service:
                 SELECT 1 FROM ecc_public.dp_runs WHERE key_id=%s AND registration_id=%s
             """, (key["id"], nonce)).fetchone():
                 raise Rejected(409, "registration_id belongs to the generic protocol")
+            # Legacy runs have no close endpoint, so a run only occupies a
+            # slot while it is actually seen (the same 15-minute window the
+            # health view uses); stale test runs must not block new runs.
             run_counts = conn.execute("""
                 SELECT count(*) AS lifetime,
-                       count(*) FILTER (WHERE suspended_at IS NULL AND closed_at IS NULL) AS active
-                FROM (SELECT suspended_at,NULL::timestamptz AS closed_at
-                      FROM ecc_public.runs WHERE account_id=%s
-                      UNION ALL
-                      SELECT suspended_at,closed_at FROM ecc_public.dp_runs WHERE account_id=%s) AS all_runs
+                       count(*) FILTER (WHERE active) AS active
+                FROM (
+                    SELECT suspended_at IS NULL
+                           AND last_seen_at >= now() - interval '15 minutes' AS active
+                    FROM ecc_public.runs WHERE account_id=%s
+                    UNION ALL
+                    SELECT suspended_at IS NULL AND closed_at IS NULL
+                    FROM ecc_public.dp_runs WHERE account_id=%s) AS all_runs
             """, (key["account_id"], key["account_id"])).fetchone()
             if run_counts["lifetime"] >= self.settings.max_account_runs_lifetime:
                 raise Rejected(429, "account lifetime run ID limit reached")

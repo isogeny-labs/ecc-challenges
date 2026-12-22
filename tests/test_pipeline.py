@@ -70,6 +70,24 @@ def test_lifetime_run_limit_preserves_finite_seed_namespace(database, aws_resour
     assert second == first + 1
 
 
+def test_stale_legacy_runs_release_active_slots(database, aws_resources, settings):
+    storage, _, _, _, _ = aws_resources
+    service = Service(database, storage, settings)
+    _, key = account(service)
+    for _ in range(8):
+        service.register(key, str(uuid.uuid4()))
+    with pytest.raises(Rejected) as error:
+        service.register(key, str(uuid.uuid4()))
+    assert error.value.status == 429
+    # Legacy runs have no close endpoint: backdating last_seen_at past the
+    # 15-minute health window frees their slots for new registrations.
+    with database.connection() as conn:
+        conn.execute(
+            "UPDATE ecc_public.runs SET last_seen_at=now()-interval '1 day' WHERE account_id=%s",
+            (1234,))
+    assert service.register(key, str(uuid.uuid4()))["run_id"] > 0
+
+
 def test_upload_idempotency_quarantine_and_failed_replay(database, aws_resources, settings, tmp_path):
     storage, sqs, _, _, _ = aws_resources
     service = Service(database, storage, settings)
