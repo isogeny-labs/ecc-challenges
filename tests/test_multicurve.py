@@ -607,3 +607,20 @@ def test_pipeline_rejects_dp_with_another_trails_b(platform):
     with service.db.connection() as conn:
         row=conn.execute('SELECT state,error FROM ecc_public.dp_batches WHERE id=%s',(intent['batch_id'],)).fetchone()
     assert row['state']=='failed' and 'DP record 0' in row['error']
+
+
+def test_daily_upload_quota_is_charged_per_key_and_per_account(platform):
+    """Protocol 2 intents share the daily byte ceilings that bounded the retired ingest."""
+    service,key,run,ns,*_=platform
+    legacy=service.legacy
+    one=len(ns.encode(dp(ns,trail=1)))
+    legacy.settings=replace(legacy.settings,max_key_bytes_per_day=2*one)
+    admit(platform,[dp(ns,trail=1)])
+    admit(platform,[dp(ns,trail=2)],offset=one)
+    with pytest.raises(Rejected,match='daily upload quota reached') as error:
+        service.intent(key,run['run_id'],2*one,one,1,hashlib.sha256(ns.encode(dp(ns,trail=3))).hexdigest())
+    assert error.value.status==429 and error.value.retry_after==3600
+    with service.db.connection() as conn:
+        assert conn.execute('SELECT bytes FROM ecc_public.key_usage_day WHERE key_id=%s',(key['id'],)).fetchone()['bytes']==2*one
+        # The refused intent reserved no capacity.
+        assert conn.execute('SELECT count(*) AS n FROM ecc_public.dp_batches').fetchone()['n']==2

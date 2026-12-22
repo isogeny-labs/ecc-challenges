@@ -60,8 +60,9 @@ ecc --json runs | jq '.runs[] | {id, campaign, state, points}'
 The CLI manages account credentials and metadata, not worker checkpoints. A
 worker keeps its state directory as the running-worker guide describes. Closing
 a run does not delete that directory or its final checkpoint; resume a closed
-run only with a new state directory. Protocol 1 (ECC2K-130 sigma) has no close
-action, so `ecc close` accepts protocol 2 run IDs only.
+run only with a new state directory. `ecc close` accepts protocol 2 run IDs;
+runs of the retired ECC2K-130 protocol 1 are archive records with nothing to
+close, and `ecc runs --protocol v1` only lists them.
 
 If a command says the key was rejected, create a new key on the dashboard, save
 it over the key file and sign in again. A `429` names the retry delay; do not

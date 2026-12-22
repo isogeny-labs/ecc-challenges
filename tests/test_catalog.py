@@ -9,6 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+
+from legacy_archive import LegacyArchive
 from psycopg import errors
 
 from ecc_challenges.app import create_app
@@ -85,15 +87,10 @@ def test_catalog_site_status_and_fail_closed_registration():
         assert catalog.status_code == 200
         assert len(catalog.json()["campaigns"]) == 24
         assert catalog.json()["cpu_worker_image"].endswith("b" * 64)
-        config = client.get("/v1/config?campaign=ecc2k-130").json()
-        assert config["campaign"] == "ecc2k-130"
-        assert config["recommended_dp_weight"] == 34
-        assert config["supported_dp_weights"] == [30, 32, 34]
-        assert config["dp_weight"] == 32  # clients without threshold support
-        assert client.get("/v1/config?campaign=eccp-131").status_code == 409
-        assert client.get("/v1/config?campaign=not-a-challenge").status_code == 404
-        refused = client.post("/v1/register", headers={"X-Campaign-Id": "eccp-131"})
-        assert refused.status_code == 409
+        # The retired protocol 1 routes answer 410 for every campaign.
+        assert client.get("/v1/config?campaign=ecc2k-130").status_code == 410
+        assert client.get("/v1/config?campaign=not-a-challenge").status_code == 410
+        assert client.post("/v1/register", headers={"X-Campaign-Id": "eccp-131"}).status_code == 410
         assert client.get("/").status_code == 200
         assert b"ECCp-359" in client.get("/").content
         status = client.get("/v1/status").json()
@@ -262,8 +259,9 @@ def test_account_runs_and_status_against_postgres(database, aws_resources, setti
     service.upsert_account(8, "someone-else")
     key = service.authenticate(service.create_key(7, "rig"))
     other = service.authenticate(service.create_key(8, "theirs"))
-    run_id = service.register(key, str(uuid.uuid4()))["run_id"]
-    service.register(other, str(uuid.uuid4()))
+    legacy = LegacyArchive(service)
+    run_id = legacy.register(key, str(uuid.uuid4()))["run_id"]
+    legacy.register(other, str(uuid.uuid4()))
     with database.connection() as conn:
         conn.execute("UPDATE ecc_public.runs SET total_bytes=%s WHERE run_id=%s", (5 * RECORD_BYTES, run_id))
         for offset, (records, age) in enumerate(((2, "10 minutes"), (3, "3 hours"), (4, "2 days"))):
@@ -380,8 +378,9 @@ def test_dashboard_shows_setup_for_each_system():
         assert "irm https://ecc-challenges.com/install.ps1 | iex" in page
         assert ("Not accepting work yet" in page) is not enabled
         assert ("ECC_CAMPAIGN=eccp-131 sh" in page) is enabled
-        assert ("CPU, with Docker (x86-64 or arm64)" in page) is enabled
-        assert ("ecc-challenges-worker-cpu@sha256:" in page) is enabled
+        # The CPU recipe is protocol 2 like everything else: shown whenever an image is pinned.
+        assert "CPU, with Docker (x86-64 or arm64)" in page
+        assert "ecc-challenges-worker-cpu@sha256:" in page
 
 
 def test_sigma_thresholds_share_work_before_collision_probability():
@@ -408,8 +407,9 @@ def test_status_uses_each_sigma_runs_stored_threshold(database, aws_resources, s
     key = service.authenticate(service.create_key(99, "rig"))
     with database.connection() as conn:
         conn.execute("ALTER TABLE ecc_public.runs ADD COLUMN IF NOT EXISTS dp_weight smallint NOT NULL DEFAULT 32")
+    legacy = LegacyArchive(service)
     for weight, points in ((30, 10), (32, 20), (34, 30)):
-        run_id = service.register(key, str(uuid.uuid4()))["run_id"]
+        run_id = legacy.register(key, str(uuid.uuid4()))["run_id"]
         with database.connection() as conn:
             conn.execute("UPDATE ecc_public.runs SET dp_weight=%s,total_bytes=%s WHERE run_id=%s",
                          (weight, points * 32, run_id))
@@ -427,7 +427,7 @@ def test_status_uses_each_sigma_runs_stored_threshold(database, aws_resources, s
 
 
 @pytest.mark.parametrize("enabled", [False, True])
-def test_dashboard_threshold_selector_generates_isolated_compatible_commands(monkeypatch, enabled):
+def test_dashboard_commands_are_protocol_2_only(monkeypatch, enabled):
     import base64
     import json
     from itsdangerous import TimestampSigner
@@ -444,26 +444,20 @@ def test_dashboard_threshold_selector_generates_isolated_compatible_commands(mon
         {"github_id": 1, "login": "test", "csrf": "test"}).encode())).decode()
     with TestClient(app, base_url="https://ecc-challenges.com") as client:
         client.cookies.set("ecc_session", session)
-        for weight in (None, 30, 32, 34):
-            path = "/dashboard?campaign=ecc2k-130" + (f"&dp_weight={weight}" if weight else "")
-            page = client.get(path)
-            assert page.status_code == 200
-            assert f'<option value="{weight or 34}" selected>' in page.text
-            assert "DP34 (recommended)" in page.text
-            assert f"DP_WEIGHT={weight or 34}\n" in page.text
-            assert "-e ECC_PROTOCOL=1" in page.text
-            assert '-e ECC_DP_WEIGHT="$DP_WEIGHT"' in page.text
-            assert 'ecc-data-$CAMPAIGN-dp$DP_WEIGHT-$GPU_ID:/data' in page.text
-            assert "Your runs" in page.text
-            assert "Run activity is unavailable right now" in page.text
+        page = client.get("/dashboard?campaign=ecc2k-130")
+        assert page.status_code == 200
+        assert 'id="dp-weight"' not in page.text
+        assert "ECC_DP_WEIGHT" not in page.text and "ECC_PROTOCOL=1" not in page.text
+        assert "Your runs" in page.text
+        assert "Run activity is unavailable right now" in page.text
         assert run_queries and all(item == (1, enabled) for item in run_queries)
-        assert client.get("/dashboard?dp_weight=36").status_code == 400
+        # The retired selector parameter is ignored rather than rejected.
+        assert client.get("/dashboard?dp_weight=36").status_code == 200
         if enabled:
             other = client.get("/dashboard?campaign=eccp-131").text
-            assert 'id="dp-weight"' not in other
-            assert "ECC_DP_WEIGHT" not in other
             assert "-e ECC_PROTOCOL=2" in other
             assert 'ecc-data-$CAMPAIGN-$GPU_ID:/data' in other
+
 
 
 @pytest.mark.parametrize("mode", ["imported", "public_only", "unavailable"])

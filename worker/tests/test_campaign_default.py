@@ -38,23 +38,22 @@ def test_entrypoint_passes_the_chosen_campaign(monkeypatch, tmp_path, env, files
     assert seen["campaign"] == expected
 
 
-def test_protocol_1_on_a_fresh_directory_stays_on_ecc2k_130(monkeypatch, tmp_path):
+def test_protocol_1_is_refused_before_anything_starts(monkeypatch, tmp_path):
     monkeypatch.setenv("ECC_STATE_DIR", str(tmp_path))
     monkeypatch.setenv("ECC_PROTOCOL", "1")
-    monkeypatch.delenv("ECC_CAMPAIGN", raising=False)
     monkeypatch.setattr(entry, "read_api_key", lambda: "ecc1_test")
-    monkeypatch.setattr(generic, "main", lambda *args: pytest.fail("protocol 1 took the generic path"))
-    seen = {}
-
-    class Stop(Exception):
-        pass
-
-    def api(url, key, campaign):
-        seen["campaign"] = campaign
-        raise Stop
-
-    monkeypatch.setenv("ECC_API_URL", "https://example.invalid")
-    monkeypatch.setattr(entry, "API", api)
-    with pytest.raises(Stop):
+    monkeypatch.setattr(generic, "main", lambda *args: pytest.fail("a retired protocol took the generic path"))
+    with pytest.raises(ValueError, match="protocol 1 is retired"):
         entry.main()
-    assert seen["campaign"] == "ecc2k-130"
+
+
+@pytest.mark.parametrize("name", entry.LEGACY_STATE_FILES)
+def test_a_retired_protocol_1_state_directory_is_kept_not_reused(monkeypatch, tmp_path, name):
+    (tmp_path / name).write_text("{}")
+    monkeypatch.setenv("ECC_STATE_DIR", str(tmp_path))
+    monkeypatch.delenv("ECC_PROTOCOL", raising=False)
+    monkeypatch.setattr(entry, "read_api_key", lambda: "ecc1_test")
+    monkeypatch.setattr(generic, "main", lambda *args: pytest.fail("legacy state must not start a protocol 2 run"))
+    with pytest.raises(RuntimeError, match="retired protocol 1"):
+        entry.main()
+    assert (tmp_path / name).read_text() == "{}"

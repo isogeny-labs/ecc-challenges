@@ -67,6 +67,7 @@ stable container name, so `docker stop NAME` pauses the worker and
 the command the installer printed. Allow up to two minutes for the save.
 
 For protocol 2, `ECC_ACTION=close` retires a run after pending uploads are
-flushed; use it when you are finished with a worker. Original protocol 1
-ECC2K-130 workers have a separate lifecycle. Stopping a worker temporarily
-does not require closing its run.
+flushed; use it when you are finished with a worker. Stopping a worker
+temporarily does not require closing its run. The original ECC2K-130
+protocol 1 worker is retired: the server answers 410 and the worker refuses
+to start on its state directory.

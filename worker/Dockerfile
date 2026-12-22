@@ -1,5 +1,5 @@
 # 13.3 or newer: the carry-less clmad instructions the binary fast path uses
-# need toolkit >= 13.3 (the vendored ECC2K-130 client requires the same).
+# need toolkit >= 13.3 (the base image below ships that toolkit).
 # Older toolkits still build; they take the software carry-less product.
 FROM nvidia/cuda:13.3.0-devel-ubuntu24.04@sha256:ef2203909e80b8b976cfc672f7e2ae2b00bc0e25c404ee86d89e10a3802f1c52 AS generic-build
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends g++ \
@@ -17,7 +17,7 @@ RUN nvcc -std=c++17 -O2 -gencode arch=compute_75,code=sm_75 \
 
 FROM ghcr.io/aburan28/ecc2k130-worker@sha256:25299db686c6b73bb59edc1b5f6591d917ada4e5d933172a4eca7274a71e9421
 LABEL org.opencontainers.image.source="https://github.com/isogeny-labs/ecc-challenges" \
-      org.opencontainers.image.description="ECC Challenges CPU and CUDA worker for all 24 Certicom curves"
+      org.opencontainers.image.description="ECC Challenges CPU and CUDA worker for all 24 Certicom curves (protocol 2)"
 # Refresh Ubuntu security packages while retaining the reviewed CUDA and NCCL stack.
 USER root
 RUN apt-mark hold cuda-compat-13-3 cuda-toolkit-13-config-common \
@@ -26,7 +26,7 @@ RUN apt-mark hold cuda-compat-13-3 cuda-toolkit-13-config-common \
   && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libgomp1 \
   && rm -rf /var/lib/apt/lists/*
-COPY worker/client.py worker/preflight.py worker/protocol.py /opt/ecc2k130/
+COPY worker/client.py worker/preflight.py /opt/ecc2k130/
 COPY worker/generic/ /opt/ecc2k130/generic/
 COPY src/ecc_challenges/__init__.py /opt/ecc2k130/ecc_challenges/__init__.py
 COPY src/ecc_challenges/multicurve/ /opt/ecc2k130/ecc_challenges/multicurve/
