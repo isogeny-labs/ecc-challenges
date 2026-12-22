@@ -12,30 +12,32 @@ from ecc_challenges.app import create_app
 from ecc_challenges.service import Service
 from ecc_challenges.status import StatusReader
 from ecc_challenges.work import sigma_dp_log2
-from test_key_activity import session_cookie
+from test_key_activity import another_key, session_cookie
 from test_multicurve import admit, dp, platform
+from legacy_archive import LegacyArchive
 from test_pipeline import record
 
 
-def test_each_worker_has_independent_health_and_private_details(database, aws_resources, settings):
-    service = Service(database, aws_resources[0], settings)
-    service.upsert_account(12, "owner")
-    secret = service.create_key(12, "shared key")
+def test_each_worker_has_independent_health_and_private_details(platform, database, aws_resources, settings):
+    generic, platform_key, _, ns, *_ = platform
+    service = generic.legacy
+    owner = platform_key["account_id"]
+    secret = another_key(service, owner, "shared key")
     key = service.authenticate(secret)
-    first, second = [service.register(key, str(uuid4()))["run_id"] for _ in range(2)]
+    first, second = [generic.register(key, ns.campaign, str(uuid4()))["run_id"] for _ in range(2)]
     service.upsert_account(13, "outsider")
     foreign_secret = service.create_key(13, "other")
-    app = create_app(settings, db=database, storage=aws_resources[0])
+    app = create_app(replace(settings, multicurve_enabled=True), db=database, storage=aws_resources[0])
     with TestClient(app, base_url=settings.public_origin) as client:
-        route = f"/dashboard/workers/v1/{first}"
+        route = f"/dashboard/workers/v2/{first}"
         assert client.get(route).status_code == 401
-        client.cookies.set("ecc_session", session_cookie(12, settings))
+        client.cookies.set("ecc_session", session_cookie(owner, settings))
         assert "Reporting unavailable" in client.get(route).text
-        payload = {"protocol": "v1", "run_id": str(first), "state": "computing",
+        payload = {"protocol": "v2", "run_id": str(first), "state": "computing",
                    "version": "test", "platform": "Linux", "backend": "cuda"}
         headers = {"Authorization": "Bearer " + secret}
         assert client.post("/v1/heartbeat", headers=headers, json=payload).status_code == 204
-        runs = {row["id"]: row for row in service.account_runs(12)["runs"]}
+        runs = {row["id"]: row for row in service.account_runs(owner, include_generic=True)["runs"]}
         assert runs[str(first)]["health_state"] == "Computing"
         assert runs[str(second)]["health_state"] == "Reporting unavailable"
         assert runs[str(first)]["points"] == 0 and runs[str(first)]["last_batch_at"] is None
@@ -46,28 +48,31 @@ def test_each_worker_has_independent_health_and_private_details(database, aws_re
             assert client.post("/v1/heartbeat", headers=headers, json={**payload, "state": state}).status_code == 204
             assert label in client.get(route).text
         with database.connection() as conn:
-            conn.execute("UPDATE ecc_public.runs SET last_ping_at=now()-interval '181 seconds' WHERE run_id=%s", (first,))
+            conn.execute("UPDATE ecc_public.dp_runs SET last_ping_at=now()-interval '181 seconds' WHERE id=%s", (first,))
         assert "Disconnected" in client.get(route).text
         assert client.post("/v1/heartbeat", headers={"Authorization": "Bearer " + foreign_secret}, json=payload).status_code == 404
         for invalid in ({**payload, "state": "invented"}, {**payload, "secret": "never store"}, [],
-                        {**payload, "run_id": "9999999999999999999999999"}, {**payload, "version": "x" * 81}):
+                        {**payload, "run_id": "not-a-uuid"}, {**payload, "version": "x" * 81},
+                        {**payload, "protocol": "v3"}):
             assert client.post("/v1/heartbeat", headers=headers, json=invalid).status_code == 400
+        assert client.post("/v1/heartbeat", headers=headers, json={**payload, "protocol": "v1", "run_id": "50000"}).status_code == 410
         client.cookies.set("ecc_session", session_cookie(13, settings))
         assert client.get(route).status_code == 404
         assert client.get("/dashboard/workers/v1/not-an-id").status_code == 404
         assert client.get("/dashboard/workers/v2/not-a-uuid").status_code == 404
-        service.revoke_key(12, key["id"])
+        service.revoke_key(owner, key["id"])
         assert client.post("/v1/heartbeat", headers=headers, json=payload).status_code == 401
 
 
 @pytest.mark.parametrize("weight", [30, 32, 34])
 def test_sigma_rate_matches_campaign_and_excludes_rejected_batches(database, aws_resources, settings, weight):
     service = Service(database, aws_resources[0], settings)
+    legacy = LegacyArchive(service)
     service.upsert_account(12, "owner")
     key = service.authenticate(service.create_key(12, "worker"))
-    run = service.register(key, str(uuid4()), weight)["run_id"]
-    service.upload_batch(key, run, 0, record(run, 1))
-    service.upload_batch(key, run, 32, record(run, 2))
+    run = legacy.register(key, str(uuid4()), weight)["run_id"]
+    legacy.upload_batch(key, run, 0, record(run, 1))
+    legacy.upload_batch(key, run, 32, record(run, 2))
     with database.connection() as conn:
         conn.execute("UPDATE ecc_public.batches SET audit_state='quarantined' WHERE byte_offset=32")
     activity = service.account_runs(12)["runs"][0]
@@ -102,10 +107,11 @@ def test_generic_rate_health_and_owner_lookup(platform):
 
 def test_terminal_audit_needs_attention_but_is_not_queued(database, aws_resources, settings):
     service = Service(database, aws_resources[0], settings)
+    legacy = LegacyArchive(service)
     service.upsert_account(12, "owner")
     key = service.authenticate(service.create_key(12, "worker"))
-    run = service.register(key, str(uuid4()))["run_id"]
-    service.upload_batch(key, run, 0, record(run, 1))
+    run = legacy.register(key, str(uuid4()))["run_id"]
+    legacy.upload_batch(key, run, 0, record(run, 1))
     with database.connection() as conn:
         conn.execute("UPDATE ecc_public.batches SET audit_state='unverified',audit_finished_at=now()")
     detail = service.worker_detail(12, "v1", str(run), include_generic=False)
@@ -121,7 +127,7 @@ def test_terminal_audit_needs_attention_but_is_not_queued(database, aws_resource
         assert page.status_code == 200
         assert "1 batch unresolved" in page.text and "not queued for automatic retry" in page.text
     # New work still contributes queue age even when an older audit timed out.
-    service.upload_batch(key, run, 32, record(run, 2))
+    legacy.upload_batch(key, run, 32, record(run, 2))
     detail = service.worker_detail(12, "v1", str(run), include_generic=False)
     assert detail["pending"] == 1 and detail["oldest_pending_at"] is not None
     assert detail["unresolved"] == 1
@@ -130,6 +136,7 @@ def test_terminal_audit_needs_attention_but_is_not_queued(database, aws_resource
 def test_issued_key_page_refreshes_selected_dashboard(database, aws_resources, settings):
     settings = replace(settings, multicurve_enabled=True)
     service = Service(database, aws_resources[0], settings)
+    legacy = LegacyArchive(service)
     service.upsert_account(12, "owner")
     with TestClient(create_app(settings, db=database, storage=aws_resources[0]),
                     base_url=settings.public_origin) as client:

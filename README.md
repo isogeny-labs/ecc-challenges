@@ -103,8 +103,10 @@ flowchart LR
   Resolver -->|immutable result| S3
 ```
 
-The diagram shows v2. The separate legacy `ecc2k-130` protocol keeps its
-sampled trail replay and PostgreSQL candidate projection. Historical points
+The diagram shows v2, the only worker protocol. The retired ECC2K-130
+protocol 1 archive keeps its sampled trail replay and PostgreSQL candidate
+projection for the batches uploaded before retirement; its upload routes
+answer 410. Historical points
 are imported one way by `scripts/historical_import.py` (see
 [operations](docs/operations.md#historical-point-import)). New generic points
 have their own curve and walk namespaces.
@@ -140,10 +142,10 @@ reported trail lengths, so the site's work and completion figures are
 estimates from point counts ([docs/campaigns.md](docs/campaigns.md)), not
 verified work.
 
-The separate legacy `ecc2k-130` sigma protocol accepts DP30, DP32 and DP34
-(the number is the DP threshold in bits). The NVIDIA dashboard recommends DP34
-for new runs; existing runs keep their threshold. See
-[threshold selection](docs/running-a-worker.md#ecc2k-130-legacy-sigma-thresholds).
+The retired `ecc2k-130` sigma archive holds runs at DP30, DP32 and DP34 (the
+number is the Hamming-weight threshold). Those runs stay indexed and counted;
+new ECC2K-130 work uses protocol 2 like every other curve. See
+[the retired protocol](docs/running-a-worker.md#retired-ecc2k-130-protocol-1).
 
 The API checks framing, run ID, canonical orbit-key shape at the run's
 threshold, body size, cursor, key status, key rate and quota, and global

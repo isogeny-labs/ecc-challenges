@@ -3,22 +3,20 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
-import struct
 import subprocess
 import uuid
 
 import psycopg
 from psycopg.rows import dict_row
 import pytest
-from fastapi.testclient import TestClient
 
-from ecc_challenges.app import create_app
 from ecc_challenges.continuations import Continuations
 from ecc_challenges.historical import DirectorySink, export_database, load, load_part
 from ecc_challenges.protocol import WALK_ID, check_records
 from ecc_challenges.queues import QueueWorker
 from ecc_challenges.service import Service, Rejected
-from test_pipeline import account, checkpoint, record
+from legacy_archive import LegacyArchive
+from test_pipeline import account, record
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,34 +32,6 @@ def test_real_sigma_reference_mixed_thresholds_and_bounded_continuation(tmp_path
     assert result["direct_matches_verified"] > 0
     assert result["additional_matches_after_continuation"] > 0
     assert result["old_seeds_stopping_earlier_at_new_threshold"] > 0
-
-
-def test_registered_threshold_is_immutable_and_checkpoint_bound(database, aws_resources, settings):
-    storage, _, _, _, _ = aws_resources
-    service = Service(database, storage, settings)
-    secret, key = account(service)
-    nonce = str(uuid.uuid4())
-    client = TestClient(create_app(settings, db=database, storage=storage))
-    headers = {"Authorization": "Bearer " + secret, "X-Registration-Id": nonce,
-               "X-DP-Weight": "34", "X-Walk-Id": WALK_ID}
-    response = client.post("/v1/register", headers=headers)
-    assert response.status_code == 201
-    run = response.json()["run_id"]
-    assert response.json()["dp_weight"] == 34
-    assert service.run_status(key, run)["dp_weight"] == 34
-    assert client.post("/v1/register", headers={**headers, "X-DP-Weight": "30"}).status_code == 409
-    assert client.post("/v1/register", headers={**headers, "X-Walk-Id": "table-walk"}).status_code == 409
-    assert client.post("/v1/register", headers={**headers, "X-DP-Weight": "35"}).status_code == 400
-    raw = record(run, 0, (1 << 34) - 1)
-    service.upload_batch(key, run, 0, raw)
-    with pytest.raises(Rejected):
-        service.upload_checkpoint(key, run, 32, checkpoint(run))
-    bound = bytearray(checkpoint(run))
-    struct.pack_into("<i", bound, 40, 34)
-    assert service.upload_checkpoint(key, run, 32, bytes(bound))["cursor"] == 32
-    run30 = service.register(key, str(uuid.uuid4()), 30)["run_id"]
-    with pytest.raises(Rejected):
-        service.upload_batch(key, run30, 0, record(run30, 0, (1 << 32) - 1))
 
 
 def test_database_export_filters_and_keeps_unknown_threshold(database, postgres_dsn, tmp_path):
@@ -96,8 +66,9 @@ def test_database_export_filters_and_keeps_unknown_threshold(database, postgres_
 def test_dp34_index_matches_both_old_dp30_and_dp32(database, postgres_dsn, aws_resources, settings):
     storage, sqs, _, _, _ = aws_resources
     service = Service(database, storage, settings)
+    legacy = LegacyArchive(service)
     _, key = account(service)
-    run = service.register(key, str(uuid.uuid4()), 34)["run_id"]
+    run = legacy.register(key, str(uuid.uuid4()), 34)["run_id"]
     with psycopg.connect(postgres_dsn, row_factory=dict_row, autocommit=True) as conn:
         for weight in (30, 32):
             body = weight.to_bytes(8, "little") + ((1 << weight) - 1).to_bytes(24, "little")
@@ -107,7 +78,7 @@ def test_dp34_index_matches_both_old_dp30_and_dp32(database, postgres_dsn, aws_r
             with pytest.raises(RuntimeError):
                 load_part(conn, {**part, "walk_id": "table-walk"}, body)
     raw = record(run, 0, (1 << 30) - 1) + record(run, 1, (1 << 32) - 1)
-    service.upload_batch(key, run, 0, raw)
+    legacy.upload_batch(key, run, 0, raw)
     with database.connection() as conn:
         conn.execute("UPDATE ecc_public.runs SET trusted_at=now()")
         batch = conn.execute("UPDATE ecc_public.batches SET audit_state='sampled' RETURNING id").fetchone()["id"]
@@ -128,9 +99,10 @@ def test_dp34_index_matches_both_old_dp30_and_dp32(database, postgres_dsn, aws_r
 def test_continuation_does_not_touch_suspended_or_modified_source(database, aws_resources, settings, tmp_path):
     storage, sqs, _, _, _ = aws_resources
     service = Service(database, storage, settings)
+    legacy = LegacyArchive(service)
     _, key = account(service)
-    run = service.register(key, str(uuid.uuid4()), 34)["run_id"]
-    service.upload_batch(key, run, 0, record(run, 0))
+    run = legacy.register(key, str(uuid.uuid4()), 34)["run_id"]
+    legacy.upload_batch(key, run, 0, record(run, 0))
     with database.connection() as conn:
         conn.execute("UPDATE ecc_public.runs SET trusted_at=now()")
         batch = conn.execute("UPDATE ecc_public.batches SET audit_state='sampled' RETURNING id").fetchone()["id"]
@@ -151,11 +123,12 @@ def test_continuation_receipt_requires_independent_proof_and_preserves_totals(
         outcome, database, aws_resources, settings, tmp_path, monkeypatch):
     storage, sqs, _, _, _ = aws_resources
     service = Service(database, storage, settings)
+    legacy = LegacyArchive(service)
     _, key = account(service)
-    run = service.register(key, str(uuid.uuid4()), 34)['run_id']
+    run = legacy.register(key, str(uuid.uuid4()), 34)['run_id']
     original = record(run, 0, (1 << 34) - 1)
     extended = record(run, 0, (1 << 32) - 1)
-    service.upload_batch(key, run, 0, original)
+    legacy.upload_batch(key, run, 0, original)
     with database.connection() as conn:
         conn.execute('UPDATE ecc_public.runs SET trusted_at=now()')
         batch = conn.execute("UPDATE ecc_public.batches SET audit_state='sampled' RETURNING id,object_key").fetchone()

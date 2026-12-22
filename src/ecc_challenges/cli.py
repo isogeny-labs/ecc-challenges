@@ -370,7 +370,7 @@ def build_parser() -> argparse.ArgumentParser:
     revoke.set_defaults(func=command_keys_revoke)
 
     runs = commands.add_parser("runs", help="list account runs")
-    runs.add_argument("--protocol", choices=("v1", "v2"), help="only protocol 1 or 2")
+    runs.add_argument("--protocol", choices=("v1", "v2"), help="v2, or v1 for the retired protocol's archived runs")
     runs.add_argument("--run-id", help="only this run")
     runs.set_defaults(func=command_runs)
 
