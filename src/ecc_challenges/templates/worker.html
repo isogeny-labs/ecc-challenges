@@ -16,7 +16,7 @@
   {% elif run.health_state == 'Reporting unavailable' %}<div class="panel"><p>This worker does not send per-run health reports, and a shared API key cannot show which worker is connected. Its uploads still appear below. Update the worker and restart it with the same state directory.</p></div>{% endif %}
   <section class="section">
     <h2>Verification</h2>
-    <p><strong>{{ run.verification_state }}</strong>. {% if run.protocol == 'v1' %}Protocol 1 batches are checked by replaying a sample of records. “Not selected” means the batch was not sampled; it is not a failed check.{% else %}Protocol 2 points are each checked against the curve before indexing. The walk iterations between them are not rechecked.{% endif %}</p>
+    <p><strong>{{ run.verification_state }}</strong>. {% if run.protocol == 'v1' %}This run used the retired protocol 1; its batches were checked by replaying a sample of records. “Not selected” means the batch was not sampled; it is not a failed check. The run can no longer upload.{% else %}Protocol 2 points are each checked against the curve before indexing. The walk iterations between them are not rechecked.{% endif %}</p>
     <dl class="stats">
       <div class="stat"><dt>{{ 'Sampled batches' if run.protocol == 'v1' else 'Checked batches' }}</dt><dd>{{ run.checked }}<small>{{ run.indexed }} batches indexed</small></dd></div>
       <div class="stat"><dt>Waiting for processing</dt><dd>{{ run.pending }}<small>{% if run.oldest_pending_at %}Oldest received {{ run.oldest_pending_at|ago }}{% else %}No batches waiting{% endif %}</small></dd></div>
@@ -42,7 +42,7 @@
       <tr><th>Run ID</th><td class="mono wrap-any">{{ run.id }}</td></tr>
       <tr><th>Challenge</th><td><a href="/challenges/{{ run.campaign }}">{{ name }}</a></td></tr>
       <tr><th>API key</th><td>{{ run.key_label }}</td></tr>
-      <tr><th>Protocol</th><td>{{ 'Protocol 1 (ECC2K-130 sigma)' if run.protocol == 'v1' else 'Protocol 2 (all curves)' }} · DP{{ run.dp_bits }}</td></tr>
+      <tr><th>Protocol</th><td>{{ 'Protocol 1 (ECC2K-130 sigma, retired)' if run.protocol == 'v1' else 'Protocol 2 (all curves)' }} · DP{{ run.dp_bits }}</td></tr>
       <tr><th>Registered</th><td>{{ run.created_at|utcstamp }}</td></tr>
       <tr><th>Worker version</th><td>{{ run.health.get('version', 'Not reported') }}</td></tr>
       <tr><th>Platform</th><td>{{ run.health.get('platform', 'Not reported') }}</td></tr>

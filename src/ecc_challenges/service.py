@@ -1,9 +1,9 @@
-"""Transactional admission service; S3 is durable source, Postgres is metadata."""
+"""Accounts, keys, rate limits and run history. Protocol 2 admission lives in
+multicurve.service; the retired protocol 1 ingest is gone, and its archived runs
+in ecc_public.runs are read here only as contribution history."""
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import math
 from datetime import datetime, timezone
 
@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 from .work import sigma_dp_log2
 from uuid import UUID
 
-from .protocol import CAMPAIGN, WALK_ID, DP_WEIGHT, DP_WEIGHTS, RECORD_BYTES, check_records, check_checkpoint
+from .protocol import CAMPAIGN, RECORD_BYTES
 from .security import generate_key, parse_and_digest, same_digest
 
 
@@ -203,12 +203,12 @@ class Service:
             raise Rejected(400, "invalid health report")
         protocol = payload.get("protocol")
         run_id = payload.get("run_id")
-        if protocol not in ("v1", "v2") or not isinstance(run_id, str):
+        if protocol == "v1":
+            raise Rejected(410, "protocol 1 is retired; run a protocol 2 worker")
+        if protocol != "v2" or not isinstance(run_id, str):
             raise Rejected(400, "invalid worker identity")
         try:
-            identity = int(run_id) if protocol == "v1" else UUID(run_id)
-            if protocol == "v1" and not 1 <= identity <= 65534:
-                raise ValueError()
+            identity = UUID(run_id)
         except (ValueError, TypeError):
             raise Rejected(400, "invalid worker identity") from None
         health = {k: payload[k] for k in ("version", "platform", "backend", "state") if k in payload}
@@ -217,13 +217,11 @@ class Service:
             raise Rejected(400, "invalid health report")
         if health.get("state") not in ("starting", "computing", "upload_retry", "backpressure"):
             raise Rejected(400, "invalid worker state")
-        table, column = ("runs", "run_id") if protocol == "v1" else ("dp_runs", "id")
-        closed = "" if protocol == "v1" else "AND closed_at IS NULL"
         with self.db.connection() as conn:
-            row = conn.execute(f"""
-                UPDATE ecc_public.{table} SET last_ping_at=now(),health=%s
-                WHERE {column}=%s AND account_id=%s AND key_id=%s
-                  AND suspended_at IS NULL {closed} RETURNING {column}
+            row = conn.execute("""
+                UPDATE ecc_public.dp_runs SET last_ping_at=now(),health=%s
+                WHERE id=%s AND account_id=%s AND key_id=%s
+                  AND suspended_at IS NULL AND closed_at IS NULL RETURNING id
             """, (Jsonb(health), identity, key["account_id"], key["id"])).fetchone()
             if not row:
                 raise Rejected(404, "worker unavailable")
@@ -333,89 +331,6 @@ class Service:
                 raise Rejected(429, "API key rate limit exceeded", 15)
             return {"id": key_id, "account_id": row["account_id"]}
 
-    def _active_run(self, conn, run_id: int, key: dict, lock: bool = False) -> dict:
-        suffix = " FOR UPDATE OF r" if lock else ""
-        row = conn.execute("""
-            SELECT r.* FROM ecc_public.runs r JOIN ecc_public.api_keys k ON k.id=r.key_id
-            WHERE r.run_id=%s AND r.account_id=%s AND r.key_id=%s
-              AND r.suspended_at IS NULL AND k.revoked_at IS NULL
-        """ + suffix, (run_id, key["account_id"], key["id"])).fetchone()
-        if not row:
-            raise Rejected(401, "run or key is unavailable")
-        return row
-
-    def register(self, key: dict, registration_id: str, dp_weight: int = DP_WEIGHT) -> dict:
-        if type(dp_weight) is not int or dp_weight not in DP_WEIGHTS:
-            raise Rejected(400, "unsupported sigma reporting threshold")
-        try:
-            nonce = UUID(registration_id)
-        except (ValueError, TypeError):
-            raise Rejected(400, "X-Registration-Id must be a UUID") from None
-        with self.db.connection() as conn:
-            prior = conn.execute("""
-                SELECT run_id,dp_weight FROM ecc_public.runs WHERE key_id=%s AND registration_id=%s
-            """, (key["id"], nonce)).fetchone()
-            if prior:
-                if prior["dp_weight"] != dp_weight:
-                    raise Rejected(409, "registration_id belongs to a different reporting threshold")
-                return self._registration_result(prior["run_id"], dp_weight)
-            account = conn.execute("""
-                SELECT github_id FROM ecc_public.accounts
-                WHERE github_id=%s AND suspended_at IS NULL FOR UPDATE
-            """, (key["account_id"],)).fetchone()
-            if not account:
-                raise Rejected(401, "account unavailable")
-            prior = conn.execute("""
-                SELECT run_id,dp_weight FROM ecc_public.runs WHERE key_id=%s AND registration_id=%s
-            """, (key["id"], nonce)).fetchone()
-            if prior:
-                if prior["dp_weight"] != dp_weight:
-                    raise Rejected(409, "registration_id belongs to a different reporting threshold")
-                return self._registration_result(prior["run_id"], dp_weight)
-            if conn.execute("""
-                SELECT 1 FROM ecc_public.dp_runs WHERE key_id=%s AND registration_id=%s
-            """, (key["id"], nonce)).fetchone():
-                raise Rejected(409, "registration_id belongs to the generic protocol")
-            run_counts = conn.execute("""
-                SELECT count(*) AS lifetime,
-                       count(*) FILTER (WHERE suspended_at IS NULL AND closed_at IS NULL) AS active
-                FROM (SELECT suspended_at,NULL::timestamptz AS closed_at
-                      FROM ecc_public.runs WHERE account_id=%s
-                      UNION ALL
-                      SELECT suspended_at,closed_at FROM ecc_public.dp_runs WHERE account_id=%s) AS all_runs
-            """, (key["account_id"], key["account_id"])).fetchone()
-            if run_counts["lifetime"] >= self.settings.max_account_runs_lifetime:
-                raise Rejected(429, "account lifetime run ID limit reached")
-            if run_counts["active"] >= 8:
-                raise Rejected(429, "account run limit reached")
-            for _ in range(self.settings.run_id_end - self.settings.run_id_start + 1):
-                try:
-                    run_id = conn.execute("SELECT nextval('ecc_public.run_id_seq') AS id").fetchone()["id"]
-                except Exception as exc:
-                    raise Rejected(503, "run ID range exhausted") from exc
-                if not self.settings.run_id_start <= run_id <= self.settings.run_id_end:
-                    continue
-                if not self.storage.reserve_run(run_id):
-                    continue
-                conn.execute("""
-                    INSERT INTO ecc_public.runs(run_id,account_id,key_id,registration_id,dp_weight)
-                    VALUES (%s,%s,%s,%s,%s)
-                """, (run_id, key["account_id"], key["id"], nonce, dp_weight))
-                return self._registration_result(run_id, dp_weight)
-        raise Rejected(503, "run ID range exhausted")
-
-    @staticmethod
-    def _registration_result(run_id: int, dp_weight: int = DP_WEIGHT) -> dict:
-        return {"run_id": run_id, "campaign": CAMPAIGN, "walk_id": WALK_ID,
-                "dp_weight": dp_weight}
-
-    def run_status(self, key: dict, run_id: int) -> dict:
-        with self.db.connection() as conn:
-            run = self._active_run(conn, run_id, key)
-            return {"run_id": run_id, "cursor": run["cursor"],
-                    "checkpoint_at": run["checkpoint_at"], "dp_weight": run["dp_weight"],
-                    "campaign": CAMPAIGN, "walk_id": WALK_ID}
-
     def _charge_daily_bytes(self, conn, key: dict, length: int) -> None:
         # The former three-key cap bounded total account uploads indirectly.
         # Keep that same aggregate ceiling when accounts can issue more keys.
@@ -440,93 +355,3 @@ class Service:
               self.settings.max_key_bytes_per_day)).fetchone()
         if not quota:
             raise Rejected(429, "daily upload quota reached", 3600)
-
-    def upload_batch(self, key: dict, run_id: int, offset: int, data: bytes) -> dict:
-        if offset < 0 or offset % RECORD_BYTES:
-            raise Rejected(400, "invalid byte offset")
-        with self.db.connection() as conn:
-            dp_weight = self._active_run(conn, run_id, key)["dp_weight"]
-        try:
-            count = check_records(data, run_id, dp_weight)
-        except ValueError as exc:
-            raise Rejected(400, str(exc)) from exc
-        digest = hashlib.sha256(data).hexdigest()
-        object_key = self.storage.batch_key(run_id, offset, digest)
-        with self.db.connection() as conn:
-            run = self._active_run(conn, run_id, key, lock=True)
-            prior = conn.execute("""
-                SELECT sha256,byte_length FROM ecc_public.batches WHERE run_id=%s AND byte_offset=%s
-            """, (run_id, offset)).fetchone()
-            if prior:
-                if prior["sha256"] == digest and prior["byte_length"] == len(data):
-                    return {"ok": True, "duplicate": True, "cursor": run["cursor"]}
-                raise Rejected(409, "offset already holds different bytes")
-            if offset != run["cursor"]:
-                raise Rejected(409, "offset does not equal server cursor")
-            shard = run_id % 16
-            shard_limit = max(1, self.settings.max_pending_batches // 16)
-            pressure = conn.execute("""
-                SELECT pending_batches FROM ecc_public.pressure_shards WHERE shard=%s
-            """, (shard,)).fetchone()
-            if not pressure or pressure["pending_batches"] >= shard_limit:
-                raise Rejected(503, "verification backlog is full; pause and retry", 60)
-            self._charge_daily_bytes(conn, key, len(data))
-            # The per-run lock serializes offsets. Do not lock the shared pressure
-            # shard across network I/O: that would serialize unrelated runs.
-            self.storage.put_immutable(object_key, data)
-            pressure = conn.execute("""
-                UPDATE ecc_public.pressure_shards
-                SET pending_batches=pending_batches+1,pending_bytes=pending_bytes+%s
-                WHERE shard=%s AND pending_batches < %s RETURNING shard
-            """, (len(data), shard, shard_limit)).fetchone()
-            if not pressure:
-                # A concurrent upload filled the shard after the preflight.
-                # The immutable S3 object can be reused by an exact retry.
-                raise Rejected(503, "verification backlog is full; pause and retry", 60)
-            row = conn.execute("""
-                INSERT INTO ecc_public.batches(run_id,byte_offset,byte_length,records,sha256,object_key)
-                VALUES (%s,%s,%s,%s,%s,%s) RETURNING id
-            """, (run_id, offset, len(data), count, digest, object_key)).fetchone()
-            conn.execute("""
-                UPDATE ecc_public.runs SET cursor=cursor+%s,total_bytes=total_bytes+%s,last_seen_at=now()
-                WHERE run_id=%s
-            """, (len(data), len(data), run_id))
-            batch_id = row["id"]
-        # A failed send is repaired by the outbox reconciler. The S3+DB commit is the ACK.
-        try:
-            self.storage.send(self.settings.audit_queue_url, batch_id)
-            with self.db.connection() as conn:
-                conn.execute("UPDATE ecc_public.batches SET audit_enqueued_at=now() WHERE id=%s", (batch_id,))
-        except Exception:
-            pass
-        return {"ok": True, "records": count, "cursor": offset + len(data)}
-
-    def upload_checkpoint(self, key: dict, run_id: int, offset: int, data: bytes) -> dict:
-        with self.db.connection() as conn:
-            dp_weight = self._active_run(conn, run_id, key)["dp_weight"]
-        try:
-            iterations = check_checkpoint(data, run_id, dp_weight)
-        except ValueError as exc:
-            raise Rejected(400, str(exc)) from exc
-        digest = hashlib.sha256(data).hexdigest()
-        object_key = self.storage.checkpoint_key(run_id, digest)
-        with self.db.connection() as conn:
-            run = self._active_run(conn, run_id, key, lock=True)
-            if offset != run["cursor"]:
-                raise Rejected(409, "checkpoint offset must equal DP cursor")
-            if run["checkpoint_key"] == object_key:
-                return {"ok": True, "sha256": digest, "iterations": iterations, "cursor": offset}
-            self._charge_daily_bytes(conn, key, len(data))
-            self.storage.put_immutable(object_key, data)
-            conn.execute("""
-                UPDATE ecc_public.runs SET checkpoint_key=%s,checkpoint_at=%s,last_seen_at=now()
-                WHERE run_id=%s
-            """, (object_key, offset, run_id))
-        return {"ok": True, "sha256": digest, "iterations": iterations, "cursor": offset}
-
-    def download_checkpoint(self, key: dict, run_id: int) -> tuple[bytes, int]:
-        with self.db.connection() as conn:
-            run = self._active_run(conn, run_id, key)
-            if not run["checkpoint_key"]:
-                raise Rejected(404, "checkpoint unavailable")
-            return self.storage.get(run["checkpoint_key"]), run["checkpoint_at"]

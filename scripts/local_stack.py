@@ -40,10 +40,25 @@ def init() -> None:
     database_url = os.environ["DATABASE_URL"]
     wait("PostgreSQL", lambda: psycopg.connect(database_url, connect_timeout=3).close())
     # Migrations are idempotent, so newer ones apply to an existing database.
-    with psycopg.connect(database_url, autocommit=True) as conn:
-        for migration in sorted(SQL.glob("*.sql")):
-            conn.execute(migration.read_text())
-            print(f"applied {migration.name}")
+    # A long-running read can hold locks that block the ALTER statements (the
+    # historical backmatch does while its SELECT runs); fail fast on
+    # lock_timeout and retry instead of hanging, so the web container -- which
+    # waits for this one -- starts as soon as the locks free.
+    deadline = time.monotonic() + 3 * 3600
+    while True:
+        try:
+            with psycopg.connect(database_url, autocommit=True) as conn:
+                conn.execute("SET lock_timeout = '30s'")
+                for migration in sorted(SQL.glob("*.sql")):
+                    conn.execute(migration.read_text())
+                    print(f"applied {migration.name}")
+            break
+        except psycopg.errors.LockNotAvailable as exc:
+            if time.monotonic() > deadline:
+                raise SystemExit(f"migrations still blocked after 3h: {exc}") from None
+            print(f"migration blocked by another session; retrying in 30s: {exc}",
+                  file=sys.stderr, flush=True)
+            time.sleep(30)
 
     region = os.environ.get("AWS_REGION", "us-west-2")
     s3 = boto3.client("s3", region_name=region, config=Config(signature_version="s3v4"))

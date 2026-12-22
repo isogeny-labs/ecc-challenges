@@ -29,9 +29,9 @@ numeric precision limits.
 
 In walk 2, a finite point is a DP when the SHA-256 of its canonical x||y has
 trailing zero bits; the first hash byte selects the walk partition. V1 uses the
-Frobenius Hamming-weight predicate with per-run limits 30, 32 or 34, and new
-NVIDIA sigma runs should use 34. Those thresholds are distinct from the v2
-hash-bit predicate and never change an existing run.
+Frobenius Hamming-weight predicate with per-run limits 30, 32 or 34; its
+ingest is retired and the archived runs keep their thresholds. Those thresholds
+are distinct from the v2 hash-bit predicate.
 
 DP bits are set per curve (`dp_bits_for` in `multicurve/codec.py`). Walk 2
 has no automorphism quotient, so a solve takes about E = sqrt(pi*n/2) steps.

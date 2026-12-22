@@ -183,34 +183,22 @@ def fetch(origin: str, path: str, key: str | None = None, *, timeout: int = 30):
 
 def load_key() -> str:
     """The contributor key. read_api_key raises KeyUnavailable with its code."""
-    import client as sigma
+    import client as entry
 
-    return sigma.read_api_key()
+    return entry.read_api_key()
 
 
 def resolve_origin(protocol: int) -> str:
-    """The gateway origin the chosen protocol would use."""
-    origin = os.environ.get("ECC_API_URL")
-    if protocol == 1:
-        # Protocol 1 reads ECC_API_URL directly and has no default.
-        if not origin:
-            raise OriginInvalid("ECC_API_URL is not set", EXIT_URL_INVALID,
-                                remedy=f"set ECC_API_URL={DEFAULT_ORIGIN}")
-        return origin
-    return origin or DEFAULT_ORIGIN
+    """The gateway origin the worker would use."""
+    return os.environ.get("ECC_API_URL") or DEFAULT_ORIGIN
 
 
 def validate_origin(protocol: int, origin: str, key: str) -> None:
-    """Reuse each protocol's own origin rules rather than restating them."""
+    """Reuse the worker's own origin rules rather than restating them."""
     try:
-        if protocol == 1:
-            import client as sigma
+        from generic.client import API as GenericAPI
 
-            sigma.API(origin, key)
-        else:
-            from generic.client import API as GenericAPI
-
-            GenericAPI(origin, key)
+        GenericAPI(origin, key)
     except ValueError as exc:
         raise OriginInvalid(str(exc), EXIT_URL_INVALID) from None
 
@@ -226,23 +214,17 @@ def check_state(root: Path, protocol: int) -> dict:
         raise StateUnusable(f"state directory {root} is not writable: {exc.strerror}",
                             EXIT_STATE_UNUSABLE,
                             remedy="mount a writable volume at ECC_STATE_DIR") from None
-    sigma_state = (root / "state.json").exists()
     generic_state = (root / "generic-state.json").exists()
-    if protocol == 2 and sigma_state:
-        raise StateUnusable(
-            "state directory holds a protocol 1 run; select a separate volume",
-            EXIT_STATE_UNUSABLE)
-    if protocol == 2:
-        from generic.client import lock_state_directory
+    from generic.client import lock_state_directory
 
-        try:
-            handle = lock_state_directory(root)
-        except OSError:
-            raise StateUnusable(
-                f"another worker already holds {root}; one worker per state directory",
-                EXIT_STATE_UNUSABLE) from None
-        handle.close()  # closing releases the advisory lock
-    return {"path": str(root), "resuming": sigma_state or generic_state}
+    try:
+        handle = lock_state_directory(root)
+    except OSError:
+        raise StateUnusable(
+            f"another worker already holds {root}; one worker per state directory",
+            EXIT_STATE_UNUSABLE) from None
+    handle.close()  # closing releases the advisory lock
+    return {"path": str(root), "resuming": generic_state}
 
 
 def check_reachable(origin: str) -> None:
@@ -277,53 +259,6 @@ def check_identity(origin: str, key: str) -> dict:
                         if isinstance(run, dict) and run.get("campaign")})
     # Report shape only: never the account identity or any key material.
     return {"checked": True, "runs": len(runs), "run_campaigns": campaigns}
-
-
-def _weight_for(root: Path, config: dict) -> int:
-    from protocol import DP_WEIGHT, DP_WEIGHTS
-
-    saved = None
-    state_path = root / "state.json"
-    if state_path.exists():
-        try:
-            saved = json.loads(state_path.read_text()).get("dp_weight")
-        except ValueError:
-            raise StateUnusable("state.json is not readable JSON", EXIT_STATE_UNUSABLE) from None
-    fallback = saved if saved is not None else config.get(
-        "recommended_dp_weight", config.get("dp_weight", DP_WEIGHT))
-    try:
-        weight = int(os.environ.get("ECC_DP_WEIGHT", str(fallback)))
-    except ValueError:
-        raise ConfigurationError("ECC_DP_WEIGHT must be an integer", EXIT_USAGE) from None
-    if saved is not None and weight != saved:
-        raise StateUnusable(
-            "existing run has a different reporting threshold; use a separate state directory",
-            EXIT_STATE_UNUSABLE)
-    if weight not in DP_WEIGHTS or weight not in config.get(
-            "supported_dp_weights", [config.get("dp_weight")]):
-        raise CampaignMismatch("gateway does not support the requested sigma reporting threshold",
-                               EXIT_CAMPAIGN_INCOMPATIBLE)
-    return weight
-
-
-def check_campaign_v1(origin: str, root: Path, campaign: str) -> dict:
-    from protocol import CAMPAIGN, WALK_ID
-
-    try:
-        config = fetch(origin, f"/v1/config?campaign={quote(campaign, safe='')}")
-    except HTTPError as exc:
-        if exc.code in (400, 404):
-            raise CampaignMismatch(f"gateway does not serve campaign {campaign}",
-                                   EXIT_CAMPAIGN_UNKNOWN) from None
-        raise GatewayRefused(f"campaign config returned HTTP {exc.code}",
-                             status_to_code(exc.code)) from None
-    if (config.get("campaign"), config.get("walk_id"), config.get("record_bytes")) != (
-            CAMPAIGN, WALK_ID, 32):
-        raise CampaignMismatch(
-            "gateway campaign or record format is incompatible with this image",
-            EXIT_CAMPAIGN_INCOMPATIBLE, remedy="pull the current worker image")
-    return {"campaign": campaign, "walk_id": config.get("walk_id"),
-            "dp_weight": _weight_for(root, config)}
 
 
 def check_campaign_v2(origin: str, root: Path, campaign: str, key: str) -> dict:
@@ -409,23 +344,19 @@ def check_generic_configuration() -> None:
 
 def preflight(root: Path | None = None) -> dict:
     """Run every enrollment check. Raises PreflightError; returns the report."""
-    import client as sigma
+    import client as entry
 
     if root is None:
         root = Path(os.environ.get("ECC_STATE_DIR", "/data"))
-    protocol, campaign = sigma.resolve_target(root)
-    if protocol == 2:
-        check_generic_configuration()
+    protocol, campaign = entry.resolve_target(root)
+    check_generic_configuration()
     state = check_state(root, protocol)
     key = load_key()
     origin = resolve_origin(protocol)
     validate_origin(protocol, origin, key)
     check_reachable(origin)
     identity = check_identity(origin, key)
-    if protocol == 1:
-        selected = check_campaign_v1(origin, root, campaign)
-    else:
-        selected = check_campaign_v2(origin, root, campaign, key)
+    selected = check_campaign_v2(origin, root, campaign, key)
     return {"ok": True, "exit_code": EXIT_OK, "status": CODE_NAMES[EXIT_OK],
             "gateway": origin, "protocol": protocol, "state": state,
             "account": identity, "selected": selected, "registered": False}

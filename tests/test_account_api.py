@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from ecc_challenges.app import create_app
 from ecc_challenges.service import Service
+from legacy_archive import LegacyArchive
 
 
 def account_client(database, storage, settings):
@@ -41,7 +42,7 @@ def test_account_summary_keys_leaderboard_and_runs(database, aws_resources, sett
     assert body["runs"]["total_runs"] == 0
 
     key = service.authenticate(secret)
-    run_id = service.register(key, str(uuid.uuid4()))["run_id"]
+    run_id = LegacyArchive(service).register(key, str(uuid.uuid4()))["run_id"]
     runs = client.get("/v1/account/runs", headers=headers).json()
     assert runs["total_runs"] == 1 and runs["runs"][0]["id"] == str(run_id)
     assert runs["runs"][0]["campaign"] == "ecc2k-130"

@@ -53,7 +53,10 @@ def test_v2_namespaces_unchanged():
 
 
 def test_v1_walk_sources_unchanged():
-    """The production ECC2K-130 v1 walk is exactly the committed bytes."""
+    """The ECC2K-130 v1 walk used to audit the archive is exactly the committed bytes.
+
+    The protocol 1 ingest and its worker client are retired; what stays pinned is
+    the record check and the verifier sources that replay archived batches."""
     pinned = json.loads((FIXTURES / "v1_digests.json").read_text())
     for name, digest in pinned.items():
         assert hashlib.sha256((ROOT / name).read_bytes()).hexdigest() == digest, (

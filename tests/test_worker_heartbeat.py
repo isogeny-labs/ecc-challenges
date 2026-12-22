@@ -84,10 +84,10 @@ def test_run_identity_and_health_are_sent_without_point_activity(gateway, monkey
     server, calls, ready = gateway
     monkeypatch.setattr(heartbeat, "HEARTBEAT_SECONDS", 0.03)
     with heartbeat.Heartbeat(f"http://127.0.0.1:{server.server_port}", "test-only-key",
-                             protocol="v1", run_id=50000, backend="cuda") as sender:
+                             protocol="v2", run_id="4f6b9a2e-1c3d-4e5f-8a9b-0c1d2e3f4a5b", backend="cuda") as sender:
         sender.update("upload_retry")
         assert ready.wait(2)
     report = server.payloads[-1]
-    assert report["run_id"] == "50000" and report["protocol"] == "v1"
+    assert report["run_id"] == "4f6b9a2e-1c3d-4e5f-8a9b-0c1d2e3f4a5b" and report["protocol"] == "v2"
     assert report["state"] == "upload_retry" and report["backend"] == "cuda"
     assert "test-only-key" not in json.dumps(report)

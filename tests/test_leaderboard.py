@@ -80,6 +80,7 @@ def test_rank_builds_one_table_per_challenge_in_catalog_order():
 def test_leaderboard_against_postgres(database, aws_resources, settings):
     from ecc_challenges.app import create_app
     from ecc_challenges.service import Service
+    from legacy_archive import LegacyArchive
     from ecc_challenges.protocol import RECORD_BYTES
 
     service = Service(database, aws_resources[0], settings)
@@ -93,7 +94,7 @@ def test_leaderboard_against_postgres(database, aws_resources, settings):
     runs = {}
     for github_id, points in ((11, 50), (12, 7), (13, 20), (14, 999)):
         key = service.authenticate(service.create_key(github_id, "rig"))
-        runs[github_id] = service.register(key, str(uuid.uuid4()))["run_id"]
+        runs[github_id] = LegacyArchive(service).register(key, str(uuid.uuid4()))["run_id"]
         with database.connection() as conn:
             conn.execute("UPDATE ecc_public.runs SET total_bytes=%s WHERE run_id=%s",
                          (points * RECORD_BYTES, runs[github_id]))
