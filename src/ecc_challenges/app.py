@@ -28,7 +28,7 @@ from .account_api import create_router as create_account_router
 from .catalog import BY_ID, CHALLENGES, SOURCE_DATE, SOURCE_URL
 from .multicurve.instances import get_instance
 from .protocol import CAMPAIGN
-from .security import new_csrf
+from .security import DEFAULT_KEY_SCOPE, KEY_SCOPES, new_csrf
 from .service import Service, Rejected
 from .settings import Settings
 from .storage import Storage
@@ -470,7 +470,11 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
         account_id = require_session(request)
         values = await form_values(request)
         require_csrf(request, values.get("csrf"))
-        issued = await run_in_threadpool(service.create_key, account_id, values.get("label", ""))
+        scope = values.get("scope", DEFAULT_KEY_SCOPE)
+        if scope not in KEY_SCOPES:
+            raise Rejected(400, "scope must be worker or account")
+        issued = await run_in_threadpool(service.create_key, account_id, values.get("label", ""),
+                                         scope)
         campaign = values.get("campaign", CAMPAIGN)
         campaign = campaign if multicurve_enabled and campaign in BY_ID else CAMPAIGN
         return await dashboard_page(request, account_id, issued, campaign)

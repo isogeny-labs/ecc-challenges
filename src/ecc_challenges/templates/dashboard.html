@@ -111,25 +111,31 @@ mkdir -p ~/.config/ecc-challenges
 
 {% set setup_sections %}
 <section class="section" id="worker-keys">
-  <div class="section-head"><h2>1. Create an API key</h2><p class="muted">Use one key per machine. Revoking a key stops uploads from every run that uses it.</p></div>
+  <div class="section-head"><h2>1. Create an API key</h2><p class="muted">Use one key per machine. Revoking a key stops uploads from every run that uses it. A <strong>worker</strong> key runs workers and reads the account; only an <strong>account</strong> key can create or revoke keys, so keep account keys off worker hosts.</p></div>
     <form class="panel narrow gap-bottom" method="post" action="/keys">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="campaign" value="{{ selected_campaign }}">
       <label for="label">Name for the new key</label>
       <div class="row"><input id="label" name="label" type="text" maxlength="80" required placeholder="e.g. home RTX 4090" class="grow"><button class="button" type="submit">Create key</button></div>
+      <label for="scope">Scope</label>
+      <select id="scope" name="scope" class="fixed" aria-describedby="scope-note">
+        <option value="worker" selected>worker · run workers, upload, read the account</option>
+        <option value="account">account · also create and revoke keys (for <code>ecc keys</code>)</option>
+      </select>
+      <p id="scope-note" class="note">Workers only need a worker key. Choose account for a key you will use with the <code>ecc</code> command to manage keys.</p>
     </form>
     <div class="table-wrap" tabindex="0"><table aria-label="Your API keys and worker activity" aria-describedby="key-activity-note">
-      <thead><tr><th>Name</th><th>ID</th><th>Created</th><th>Worker</th><th title="Latest one-minute worker heartbeat">Last ping</th><th title="Latest authenticated API request, excluding heartbeats">Last used</th><th class="num">Points received</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Name</th><th>ID</th><th>Scope</th><th>Created</th><th>Worker</th><th title="Latest one-minute worker heartbeat">Last ping</th><th title="Latest authenticated API request, excluding heartbeats">Last used</th><th class="num">Points received</th><th>Actions</th></tr></thead>
       <tbody>
       {% for key in keys %}
-        <tr><td>{{ key.label }}</td><td><code>{{ key.id }}</code></td><td>{{ key.created_at.strftime('%Y-%m-%d') }}</td>
+        <tr><td>{{ key.label }}</td><td><code>{{ key.id }}</code></td><td>{% if key.scope == "account" %}<span class="tag open">account</span>{% else %}<span class="tag">worker</span>{% endif %}</td><td>{{ key.created_at.strftime('%Y-%m-%d') }}</td>
           <td>{% if key.worker_active %}<span class="tag open">Active</span>{% else %}<span class="tag">Offline</span>{% endif %}</td>
           <td>{% if key.last_ping_at %}<time datetime="{{ key.last_ping_at.isoformat() }}">{{ key.last_ping_at.strftime('%Y-%m-%d') }}<br><span class="note">{{ key.last_ping_at.strftime('%H:%M:%S') }} UTC</span></time>{% else %}<span class="muted">Never</span>{% endif %}</td>
           <td>{% if key.last_used_at %}<time datetime="{{ key.last_used_at.isoformat() }}">{{ key.last_used_at.strftime('%Y-%m-%d') }}<br><span class="note">{{ key.last_used_at.strftime('%H:%M:%S') }} UTC</span></time>{% else %}<span class="muted">Never</span>{% endif %}</td>
           <td class="num">{{ "{:,}".format(key.points_received) }}</td>
           <td class="num">{% if key.revoked_at %}<span class="tag">Revoked</span>{% else %}<form class="inline" method="post" action="/keys/{{ key.id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button danger" type="submit">Revoke</button></form>{% endif %}</td></tr>
       {% else %}
-        <tr><td colspan="8" class="muted">No keys yet. Name one above and create it; the key is shown once.</td></tr>
+        <tr><td colspan="9" class="muted">No keys yet. Name one above and create it; the key is shown once.</td></tr>
       {% endfor %}
       </tbody>
     </table></div>

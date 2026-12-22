@@ -162,3 +162,18 @@ def test_private_dashboard_renders_activity_and_new_key_empty_state(database, aw
         assert 'new unused key' in issued.text and issued.text.count('>Never</span>') == 2
         assert '<td class="num">0</td>' in issued.text
         assert "12,345" in issued.text
+        # The form defaults to a worker key; the list shows each key's scope.
+        assert 'name="scope"' in issued.text and issued.text.count('<span class="tag">worker</span>') == 2
+        assert '<span class="tag open">account</span>' not in issued.text
+        with database.connection() as conn:
+            conn.execute("UPDATE ecc_public.api_keys SET created_at=now()-interval '2 minutes'")
+        issued = client.post("/keys", data={"csrf": "test-csrf", "label": "terminal key",
+                                            "scope": "account"})
+        assert issued.status_code == 200
+        assert issued.text.count('<span class="tag open">account</span>') == 1
+        assert service.authenticate(issued.text.split('<div class="code secret">')[1]
+                                    .split("</div>")[0])["scope"] == "account"
+        with database.connection() as conn:
+            conn.execute("UPDATE ecc_public.api_keys SET created_at=now()-interval '2 minutes'")
+        assert client.post("/keys", data={"csrf": "test-csrf", "label": "bad scope",
+                                          "scope": "root"}).status_code == 400
