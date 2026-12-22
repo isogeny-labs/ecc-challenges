@@ -411,6 +411,85 @@
       .stat dd{font-size:1.08rem;overflow-wrap:anywhere}
       .stat:nth-child(2) dd{font-size:1.05rem}
     }
+
+    /* The home page reads as a challenge board, while inner pages retain their
+       quieter documentation layout. Its colors also encode live search state. */
+    body:has(#campaigns){
+      --bg:#171314;--surface:#241d1e;--sunk:#2d2425;--ink:#f4ece5;--muted:#cbbcb2;--faint:#ab9990;
+      --line:#4b3b3c;--accent:#e38d78;--accent-ink:#211819;--accent-soft:#e38d7815;
+      --ok:#8ec4ad;--ok-soft:#8ec4ad17;--warn:#e7b77e;--warn-soft:#e7b77e17;
+      --danger:#dc9288;--danger-soft:#dc928817;
+      color-scheme:dark;
+      background:radial-gradient(ellipse 80% 24% at 50% 5%,#362828 0%,transparent 82%),var(--bg);
+    }
+    body:has(#campaigns) .site-header{background:transparent}
+    body:has(#campaigns) main{padding-top:36px}
+    body:has(#campaigns) .hero{grid-template-columns:minmax(0,1.25fr) minmax(0,.75fr);gap:48px}
+    body:has(#campaigns) .hero h1{max-width:15ch;font-size:clamp(2.8rem,5vw,4.5rem);line-height:1.04}
+    body:has(#campaigns) .hero .lead{max-width:48ch}
+    body:has(#campaigns) .hero .figure{max-width:390px;justify-self:end;background:transparent;border:0;padding:0}
+    body:has(#campaigns) .hero .plate{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px}
+    body:has(#campaigns) .hero .figure figcaption{padding:10px 2px 0}
+    body:has(#campaigns) .stats{background:transparent;border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);border-radius:0;margin-top:34px}
+    body:has(#campaigns) .stat{padding:16px 20px}
+    body:has(#campaigns) .stat:first-child{padding-left:0}
+    body:has(#campaigns) .stat:last-child{padding-right:0}
+    body:has(#campaigns) .stat dd{font-family:var(--serif);font-weight:500}
+    body:has(#campaigns) .snapshot-note{margin:10px 0 0;font-size:.8rem;color:var(--faint)}
+    body:has(#campaigns) #campaigns{margin-top:40px;padding-top:0;border:0}
+    body:has(#campaigns) #campaigns .section-head{align-items:end;margin-bottom:14px}
+    body:has(#campaigns) #campaigns .section-head h2{font-size:clamp(2rem,3vw,2.7rem)}
+    body:has(#campaigns) #campaigns .section-head p{font-size:.88rem}
+    body:has(#campaigns) #campaigns .table-wrap{background:transparent;border:0;border-radius:0}
+    body:has(#campaigns) .challenge-status{border-collapse:separate;border-spacing:0 5px;min-width:830px}
+    body:has(#campaigns) .challenge-status thead th{background:transparent;border:0;padding:4px 15px 8px;font-size:.82rem;letter-spacing:0}
+    body:has(#campaigns) .challenge-status th[scope=rowgroup]{background:transparent;border:0;padding:24px 15px 6px;font:500 1.3rem/1.2 var(--serif);color:var(--ink)}
+    body:has(#campaigns) .challenge-status th[scope=rowgroup] small{font:400 .8rem var(--sans);color:var(--muted)}
+    body:has(#campaigns) .challenge-status tr.size-row th{background:transparent;padding:12px 15px 3px;color:var(--faint)}
+    body:has(#campaigns) .challenge-status tr.size-row th small{color:var(--faint)}
+    body:has(#campaigns) .challenge-status tr.solved{--state:var(--ok);--state-soft:var(--ok-soft)}
+    body:has(#campaigns) .challenge-status tr.open{--state:var(--warn);--state-soft:var(--warn-soft)}
+    body:has(#campaigns) .challenge-status tr.not-started{--state:var(--danger);--state-soft:var(--danger-soft)}
+    body:has(#campaigns) .challenge-status tr td{padding:14px 15px;background:linear-gradient(90deg,var(--state-soft),var(--surface));border-block:1px solid var(--line)}
+    body:has(#campaigns) .challenge-status tr td:first-child{border-left:3px solid var(--state);border-radius:4px 0 0 4px;min-width:245px}
+    body:has(#campaigns) .challenge-status tr td:last-child{border-right:1px solid var(--line);border-radius:0 4px 4px 0}
+    body:has(#campaigns) .challenge-status tr:focus-within td,body:has(#campaigns) .challenge-status tr:hover td{background:var(--sunk)}
+    body:has(#campaigns) .challenge-status .name{font:650 1rem/1.3 var(--sans);color:var(--ink);text-decoration:none}
+    body:has(#campaigns) .challenge-status .name:hover,body:has(#campaigns) .challenge-status .name:focus-visible{text-decoration:underline}
+    body:has(#campaigns) .challenge-status .curve-kind{font-size:.78rem;color:var(--muted);white-space:normal}
+    body:has(#campaigns) .catalogue-level,body:has(#campaigns) .table-scroll-hint{display:none}
+    body:has(#campaigns) .challenge-status .bar.mini{width:100px;height:8px;border:0;border-radius:0;background:repeating-linear-gradient(90deg,var(--line) 0 12px,transparent 12px 14px)}
+    body:has(#campaigns) .challenge-status .bar.mini>span{border-radius:0;background:repeating-linear-gradient(90deg,var(--state) 0 12px,transparent 12px 14px)}
+    body:has(#campaigns) .challenge-status .tag{border:0;border-radius:3px;padding:3px 7px;background:var(--state-soft);color:var(--state)}
+    body:has(#campaigns) .challenge-status .work-detail{white-space:normal}
+    body:has(#campaigns) #campaigns .table-note,body:has(#campaigns) #campaigns .names-key{max-width:82ch;margin-top:18px}
+    @media (prefers-color-scheme:light){body:has(#campaigns){
+      --bg:#f8f4ef;--surface:#fffaf5;--sunk:#f3eae3;--ink:#2b2524;--muted:#665a56;--faint:#746661;
+      --line:#d9c9c0;--accent:#914d42;--accent-ink:#fff;--accent-soft:#914d4215;
+      --ok:#276951;--ok-soft:#27695116;--warn:#825519;--warn-soft:#82551914;
+      --danger:#9b514b;--danger-soft:#9b514b12;
+      color-scheme:light;
+      background:radial-gradient(ellipse 80% 24% at 50% 5%,#f0ded5 0%,transparent 82%),var(--bg);
+    }}
+    @media (max-width:860px){
+      body:has(#campaigns) .hero{grid-template-columns:1fr;gap:20px}
+      body:has(#campaigns) .hero h1{max-width:18ch}
+      body:has(#campaigns) .hero .figure{display:none}
+      body:has(#campaigns) .stats{margin-top:30px}
+      body:has(#campaigns) .challenge-status{min-width:620px}
+      body:has(#campaigns) .challenge-status tr>:nth-child(2),body:has(#campaigns) .challenge-status tr>:nth-child(3){display:none}
+      body:has(#campaigns) .challenge-status .catalogue-level{display:block;font-size:.75rem;color:var(--faint)}
+    }
+    @media (max-width:560px){
+      body:has(#campaigns) main{padding-top:28px}
+      body:has(#campaigns) .hero h1{font-size:clamp(2.4rem,10vw,3.2rem)}
+      body:has(#campaigns) .stat{padding:13px 10px}
+      body:has(#campaigns) .stat:first-child{padding-left:0}
+      body:has(#campaigns) .stat:nth-child(3){padding-left:0}
+      body:has(#campaigns) .stat:last-child{padding-right:0}
+      body:has(#campaigns) #campaigns{margin-top:32px}
+      body:has(#campaigns) .table-scroll-hint{display:block;margin:0 0 4px;color:var(--faint);font-size:.78rem}
+    }
   </style>
 </head>
 <body>

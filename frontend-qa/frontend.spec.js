@@ -57,6 +57,19 @@ for (const path of paths) {
   });
 }
 
+test('home challenge board leads into the setup guide', async ({page}) => {
+  await page.goto(origin + '/');
+  const catalogue = page.locator('#campaigns');
+  await expect(catalogue.locator('a.name')).toHaveCount(24);
+  const order = await page.evaluate(() =>
+    !!(document.querySelector('#campaigns').compareDocumentPosition(document.querySelector('#how'))
+      & Node.DOCUMENT_POSITION_FOLLOWING));
+  expect(order).toBe(true);
+  await page.getByRole('link', {name: 'Explore the challenges'}).click();
+  await expect(page).toHaveURL(/#campaigns$/);
+  await expect(catalogue).toBeInViewport();
+});
+
 test('menu and documentation links work with a keyboard', async ({page}) => {
   await page.goto(origin + '/');
   const menu = page.locator('.mobile-nav');

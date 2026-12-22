@@ -7,12 +7,12 @@
 <section class="hero">
   <div>
     <h1>The Certicom curve challenges</h1>
-    <p class="lead">Certicom’s <a href="{{ catalog_source }}">2009 report</a> lists ten of its 24 elliptic-curve challenges as solved. The <a href="#campaigns">catalogue</a> pairs published results with the project’s latest figures.</p>
+    <p class="lead">Explore Certicom’s 24 curves, the ten published solutions, and this project’s live search.</p>
     <div class="actions">
-      <a class="button" href="{% if signed_in %}/dashboard{% else %}/auth/github{% endif %}">{% if signed_in %}Open your dashboard{% else %}Sign in with GitHub{% endif %}</a>
-      <a class="button ghost" href="#how">Choose your setup</a>
+      <a class="button" href="#campaigns">Explore the challenges</a>
+      <a class="button ghost" href="{% if signed_in %}/dashboard{% else %}/auth/github{% endif %}">{% if signed_in %}Open your dashboard{% else %}Join with GitHub{% endif %}</a>
     </div>
-    <p class="note hero-help"><a href="/docs/agents">Set up with a coding agent</a> or <a href="/status">view live status</a>.</p>
+    <p class="note hero-help"><a href="#how">How to take part</a> · <a href="/status">Live status</a></p>
   </div>
   <figure class="figure">
     <div class="plate">{% include "_curve.html" %}</div>
@@ -26,6 +26,37 @@
 {% set flagship = (k130_row.including_historical or k130_row) if k130_row else none %}
 {% set unsolved = challenges|rejectattr("solved_in_2009")|list|length %}
 {% set accepting = open_rows|rejectattr("solved_in_2009")|list|length %}
+<section class="section" id="campaigns">
+  <div class="section-head"><h2 id="catalogue-title">The 24 challenges</h2><p class="muted">Names, sizes and expected work are from <a href="{{ catalog_source }}">Certicom's {{ catalog_date|longdate }} document</a>. Work so far is estimated from stored points.</p></div>
+  <p class="table-scroll-hint">Scroll sideways to see progress and status.</p>
+  <div class="table-wrap" role="region" aria-labelledby="catalogue-title" tabindex="0"><table class="challenge-status">
+    <thead><tr><th>Challenge</th><th class="num">Bits</th><th>Level</th><th class="num">Expected ops</th><th class="num">Work so far</th><th>Status</th></tr></thead>
+    {% for solved, group in challenges|sort(attribute="family_order")|sort(attribute="field_bits")|groupby("solved_in_2009") %}
+    <tbody class="{{ 'solved' if solved else 'open' }}">
+    <tr><th scope="rowgroup" colspan="6">{% if solved %}Solved<small>{{ group|length }} challenges, closed between 1997 and 2004</small>{% else %}Unsolved<small>{{ group|length }} challenges, smallest first</small>{% endif %}</th></tr>
+    {% for bits, sized in group|groupby("field_bits") %}
+    {{ names.size_row(bits, sized|map(attribute="id")|map("upper")|map("replace", "ECCP-", "ECCp-")|list, 6) }}
+    {% for challenge in sized %}
+      {% set row = snapshot.campaigns|selectattr("id", "equalto", challenge.id)|first if snapshot else none %}
+      {% set is_open = row and row.received_points is not none %}
+      {% set state = "solved" if solved else "open" if is_open else "not-started" %}
+      <tr class="{{ state }}">
+        <td><a class="name" href="/{{ 'results' if solved else 'challenges' }}/{{ challenge.id }}">{{ challenge.public().name }}</a>{{ names.kind(challenge) }}<small class="catalogue-level">{{ level_labels[challenge.level] }}</small></td>
+        <td class="num">{{ challenge.field_bits }}</td>
+        <td>{{ level_labels[challenge.level] }}</td>
+        <td class="num">{{ work.expected(challenge) }}</td>
+        <td class="num">{% if solved %}{{ work.solved(challenge) }}{% else %}{{ work.done(row) }}{% endif %}</td>
+        <td>{% if solved %}{{ work.solved_status(challenge, challenge.public().name) }}{% elif is_open %}<a class="tag open" href="/challenges/{{ challenge.id }}">Accepting work</a>{% else %}<a class="tag" href="/challenges/{{ challenge.id }}">{{ "Not open yet" if snapshot else "Status unavailable" }}</a>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    {% endfor %}
+    </tbody>
+    {% endfor %}
+  </table></div>
+  <p class="table-note">Expected ops is Certicom's estimate of the curve operations rho needs, as a power of two. Work so far multiplies the stored distinguished points by the average walk length between them; the bar is that work as a share of what this project's walk expects. A solved challenge is done: its published result closes it, whatever test runs have stored here. Solve dates and names are from section 6.1 of Certicom's 2009 challenge document. {% if not multicurve_enabled %}Other challenges open once a worker and an independent verifier for them pass live checks.{% endif %}</p>
+  {{ names.key() }}
+</section>
+
 <dl class="stats" aria-label="Project figures">
   <div class="stat"><dt>Open challenges</dt><dd>{{ accepting if snapshot else "—" }}
     <small>{% if snapshot %}of {{ unsolved }} unsolved challenges{% else %}Live count unavailable{% endif %}</small></dd></div>
@@ -78,36 +109,6 @@
     </ul>
     <p class="note">Raw uploads and check results are kept so the work can be audited later.</p>
   </div>
-</section>
-
-<section class="section" id="campaigns">
-  <div class="section-head"><h2 id="catalogue-title">The 24 challenges</h2><p class="muted">Names, sizes and expected work are from <a href="{{ catalog_source }}">Certicom's {{ catalog_date|longdate }} document</a>. Work so far is estimated from stored points.</p></div>
-  {{ names.key() }}
-  <div class="table-wrap" role="region" aria-labelledby="catalogue-title" tabindex="0"><table class="challenge-status">
-    <thead><tr><th>Challenge</th><th class="num">Bits</th><th>Level</th><th class="num">Expected ops</th><th class="num">Work so far</th><th>Status</th></tr></thead>
-    {% for solved, group in challenges|sort(attribute="family_order")|sort(attribute="field_bits")|groupby("solved_in_2009") %}
-    <tbody class="{{ 'solved' if solved else 'open' }}">
-    <tr><th scope="rowgroup" colspan="6">{% if solved %}Solved<small>{{ group|length }} challenges, closed between 1997 and 2004</small>{% else %}Unsolved<small>{{ group|length }} challenges, smallest first</small>{% endif %}</th></tr>
-    {% for bits, sized in group|groupby("field_bits") %}
-    {{ names.size_row(bits, sized|map(attribute="id")|map("upper")|map("replace", "ECCP-", "ECCp-")|list, 6) }}
-    {% for challenge in sized %}
-      {% set row = snapshot.campaigns|selectattr("id", "equalto", challenge.id)|first if snapshot else none %}
-      {% set is_open = row and row.received_points is not none %}
-      {% set state = "solved" if solved else "open" if is_open else "not-started" %}
-      <tr class="{{ state }}">
-        <td><a class="name" href="/{{ 'results' if solved else 'challenges' }}/{{ challenge.id }}">{{ challenge.public().name }}</a>{{ names.kind(challenge) }}</td>
-        <td class="num">{{ challenge.field_bits }}</td>
-        <td>{{ level_labels[challenge.level] }}</td>
-        <td class="num">{{ work.expected(challenge) }}</td>
-        <td class="num">{% if solved %}{{ work.solved(challenge) }}{% else %}{{ work.done(row) }}{% endif %}</td>
-        <td>{% if solved %}{{ work.solved_status(challenge, challenge.public().name) }}{% elif is_open %}<a class="tag open" href="/challenges/{{ challenge.id }}">Accepting work</a>{% else %}<a class="tag" href="/challenges/{{ challenge.id }}">{{ "Not open yet" if snapshot else "Status unavailable" }}</a>{% endif %}</td>
-      </tr>
-    {% endfor %}
-    {% endfor %}
-    </tbody>
-    {% endfor %}
-  </table></div>
-  <p class="table-note">Expected ops is Certicom's estimate of the curve operations rho needs, as a power of two. Work so far multiplies the stored distinguished points by the average walk length between them; the bar is that work as a share of what this project's walk expects. A solved challenge is done: its published result closes it, whatever test runs have stored here. Solve dates and names are from section 6.1 of Certicom's 2009 challenge document. {% if not multicurve_enabled %}Other challenges open once a worker and an independent verifier for them pass live checks.{% endif %}</p>
 </section>
 
 <section class="section two" id="code">
