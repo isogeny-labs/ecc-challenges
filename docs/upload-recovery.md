@@ -8,10 +8,13 @@ active queue reservation of these terminal batches. Their immutable archives,
 audit events, and `unverified` labels remain intact; they are still excluded
 from indexing. A later successful audit retry cannot release pressure twice.
 
-`worker/legacy_relay.py` is an operator-installed companion for an existing
-legacy run. The operator must enroll the existing identity before starting it;
-it does not allocate or rewrite seeds. The current deployment is restricted
-to run 249 and reads a mode-0600 API key from its state directory. It retains
+Historical note: while protocol 1 was accepted, `worker/legacy_relay.py` was
+an operator-installed companion for one existing legacy run. The relay was
+removed together with the protocol 1 ingest (its routes answer 410) and the
+description below records how it behaved. The operator had to enroll the
+existing identity before starting it; it did not allocate or rewrite seeds.
+The deployment was restricted to run 249 and read a mode-0600 API key from
+its state directory. It retained
 hard links to each input-file generation, checks the original record encoding,
 and persists the exact pending POST before sending it. A crash or lost reply
 retries those same bytes at the same cursor, including while the producer
@@ -25,8 +28,8 @@ The legacy checkpoint format is not accepted by the public checkpoint API.
 Preserve its native checkpoint together with the exact binary, campaign
 configuration, and preceding point-file bytes in a checksum-addressed recovery
 archive. Do not substitute the public worker binary or rewrite the checkpoint
-header to make it pass admission. The original upload route can remain active
-while the companion catches up.
+header to make it pass admission. The original upload route is now retired, so no
+companion can catch up: the archive is final.
 
 During the recovery on 21 October 2026, the production reconciler was deployed as ECS
 revision `ecc-challenges-reconcile:14`, using the existing immutable image and
@@ -68,5 +71,6 @@ For the public 5090 worker, local checkpoints remain every 60 seconds and
 remote checkpoint publication is hourly. A roughly 72 MB checkpoint every
 minute would exhaust the shared daily upload allowance. The existing legacy
 worker keeps its native checkpoint schedule and receives separate hourly
-native recovery archives. Its public relay runs on the pod; a macOS launchd
-watchdog checks it and performs the native backups while that host is awake.
+native recovery archives. Its public relay no longer runs (the route is
+retired); a macOS launchd watchdog performs the native backups while that
+host is awake.

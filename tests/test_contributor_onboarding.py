@@ -57,8 +57,7 @@ def test_dashboard_docker_commands_start_named_workers_and_follow_logs(campaign)
         cpu_worker_image="example.invalid/cpu@sha256:" + "b" * 64,
         activity=None, multicurve_enabled=True, campaign_status=None,
         names={c.id: c.public()["name"] for c in CHALLENGES}, selected_campaign=campaign,
-        client_os="linux", selected_dp_weight=34, recommended_dp_weight=34,
-        sigma_dp_weights=[34, 32, 30])
+        client_os="linux")
     commands = [text for text in Commands(html).commands if "docker run" in text]
     assert len(commands) == 2
     for command in commands:

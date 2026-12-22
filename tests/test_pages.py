@@ -73,6 +73,14 @@ def test_tag_manager_is_rendered_with_a_matching_csp_nonce(path, status):
     with TestClient(application(), base_url="https://ecc-challenges.com") as client:
         response = client.get(path)
     assert response.status_code == status
+    # Every response, pages and errors alike, carries the same hardening headers.
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert response.headers["strict-transport-security"].startswith("max-age=31536000")
+    assert response.headers["permissions-policy"].startswith("camera=(), microphone=(), geolocation=()")
+    assert response.headers["cross-origin-opener-policy"] == "same-origin"
+    assert response.headers["cross-origin-resource-policy"] == "same-origin"
     policy = response.headers["content-security-policy"]
     directives = dict(part.strip().split(" ", 1) for part in policy.split(";"))
     scripts = re.findall(r'<script nonce="([A-Za-z0-9_-]+)">(.*?)</script>', response.text, re.S)

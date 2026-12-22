@@ -130,6 +130,6 @@ security that people rely on without their owner's consent.
 
 | Path | What it does | Intended use | Safeguards |
 |:--|:--|:--|:--|
-| `worker/` (generic v2 engine: CPU, CUDA, Metal; legacy ECC2K-130 client) | Pollard rho walks that upload distinguished points | Volunteer compute on the public Certicom challenges | The worker registers a run for a named gateway campaign (`ECC_CAMPAIGN`); every campaign is a published Certicom challenge point |
+| `worker/` (generic v2 engine: CPU, CUDA, Metal) | Pollard rho walks that upload distinguished points | Volunteer compute on the public Certicom challenges | The worker registers a run for a named gateway campaign (`ECC_CAMPAIGN`); every campaign is a published Certicom challenge point |
 | `verifier/`, the audit service and the collision resolver | Checks every uploaded point; on a collision, computes the discrete logarithm and checks `dG = Q` | Accepting honest work and confirming a solution | Applies only to the published challenge points, whose solutions are meant to be public; a result is marked verified only after replay and an independent scalar check |
 | `vendor/cryptanalysis/`, `vendor/crypto/` | Pinned ECC2K-130 arithmetic and host-solver sources from the lab's own repositories | The audit image's replay and solver binaries | Pinned commits with `SHA256SUMS`; built only for the ECC2K-130 challenge curve |

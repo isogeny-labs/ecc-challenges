@@ -76,7 +76,7 @@ def main() -> None:
     parser.add_argument("--hours", type=int, default=1, help="sandbox lifetime, 1 to 24 hours")
     parser.add_argument("--app", default=APP)
     parser.add_argument("--campaign", default="ecc2k-130")
-    parser.add_argument("--protocol", type=int, choices=(1,2), default=2)
+    parser.add_argument("--protocol", type=int, choices=(2,), default=2, help="protocol 2; protocol 1 is retired")
     parser.add_argument("--backend", choices=("auto","cpu","cuda"), default="auto")
     parser.add_argument("--gpu", default="L4", help="Modal GPU type, or none for CPU")
     parser.add_argument("--image", help="override with an immutable approved public worker digest")
@@ -98,13 +98,12 @@ def main() -> None:
         with urlopen("https://ecc-challenges.com/v1/campaigns",timeout=30) as response:
             catalog=json.load(response)
         row=next((r for r in catalog["campaigns"] if r["id"]==args.campaign),None)
-        if not row or (args.protocol == 1 and row["contribution"]=="not_integrated"):
+        if not row:
             parser.error("selected campaign is not enabled by the gateway")
-        if args.protocol == 2:
-            try:
-                authenticated_config(key, row["id"])
-            except ValueError as exc:
-                parser.error(str(exc))
+        try:
+            authenticated_config(key, row["id"])
+        except ValueError as exc:
+            parser.error(str(exc))
         image_uri=args.image or catalog["worker_image"]
         if not re.fullmatch(r"(?:public\.ecr\.aws/[A-Za-z0-9_-]+|ghcr\.io/(?:aburan28|isogeny-labs))/ecc-challenges-worker@sha256:[0-9a-f]{64}",image_uri):
             parser.error("worker image must be pinned by digest in an approved public registry")

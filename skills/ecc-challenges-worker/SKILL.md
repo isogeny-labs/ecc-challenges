@@ -136,16 +136,15 @@ still pending. A running process alone is not a successful contribution.
 - Stop native workers with Ctrl-C or SIGTERM and let the current round finish.
   Restart with the same campaign, state directory and backend.
 - Generic protocol 2 retires a run with `ECC_ACTION=close` once pending
-  records are uploaded. Do not use it on an original protocol 1 worker. Closing
-  a run retires it for good; it is not a pause.
+  records are uploaded. Closing a run retires it for good; it is not a pause.
 - On 429 or 503, back off: keep pending records and let the worker retry.
   On 401 or 403, check the key file and whether the key was revoked. After a
   permanent rejection or an identity mismatch, keep the state and point the
   user to [help](https://ecc-challenges.com/help).
-- Original `ecc2k-130` sigma workers use protocol 1 with their registered
-  distinguished point (DP) threshold: DP30, DP32 or DP34. Generic protocol 2
-  has a separate walk and state. Do not change a saved run's protocol or
-  threshold to match a recommendation.
+- Protocol 1 (the original `ecc2k-130` sigma worker, DP30/DP32/DP34) is
+  retired: the server answers 410 and the worker refuses to start on a state
+  directory holding `state.json`, `dps.bin`, `state.ck` or `registration.json`.
+  Keep such a directory as a record and start protocol 2 in a new one.
 - Timeouts and unresolved server audits need operator review. They are not
   evidence of invalid points, and they are no reason to discard worker state.
 

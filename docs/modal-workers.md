@@ -21,8 +21,8 @@ python3 scripts/modal_worker.py stop --campaign eccp-131 --workers 1
 Replace the campaign with any enabled ID in the catalog. CPU workers use
 `--gpu none --backend cpu`. CUDA requires a compatible NVIDIA driver and a
 supported GPU; the generic binary includes Turing through Blackwell targets.
-The preserved ECC2K-130 sigma binary is an explicit `--protocol 1` path for its
-original compatible GPU configuration. New workers use protocol 2 by default.
+Protocol 2 is the only protocol; `--protocol` accepts `2` alone, and the
+retired ECC2K-130 sigma binary is no longer in the image.
 `--workers` takes 1 to 8 and `--hours` takes 1 to 24.
 
 Each `(campaign,protocol,worker index)` has its own named sandbox and volume.
@@ -68,7 +68,7 @@ a persistent `/data` volume and these settings:
 | --- | --- |
 | `ECC_API_URL` | `https://ecc-challenges.com` |
 | `ECC_CAMPAIGN` | Any enabled catalog ID, for example `ecc2-131` |
-| `ECC_PROTOCOL` | `2` for a new generic worker |
+| `ECC_PROTOCOL` | `2` (the only protocol) |
 | `ECC_BACKEND` | `auto`, `cuda`, or `cpu` |
 | `ECC_API_KEY_FILE` | Mounted secret path, default `/run/secrets/ecc_api_key` |
 | `ECC_API_KEY` | Provider environment secret instead of a mounted file |

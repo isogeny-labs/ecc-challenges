@@ -29,7 +29,7 @@
   <h3 id="key-twice">The worker says <code>provide the API key by file or environment, not both</code></h3>
   <p>Both <code>ECC_API_KEY</code> and a key file are set. Unset <code>ECC_API_KEY</code> or remove the key-file mount, then start the worker again.</p>
   <h3 id="uploads">The log shows <code>upload-paused</code>, or the points count has not changed</h3>
-  <p>An <code>upload-paused</code> event with status 429 or 503 (<code>upload pending</code> on protocol 1 workers) means the gateway asked the worker to back off. Leave it running: it retries on its own and keeps unsent points on disk. If the count stays flat and the log shows no errors, the worker has not found a distinguished point yet; on larger curves the first one takes longer. Check the challenge on the <a href="/status">status page</a>, which refreshes about once a minute.</p>
+  <p>An <code>upload-paused</code> event with status 429 or 503 means the gateway asked the worker to back off. Leave it running: it retries on its own and keeps unsent points on disk. If the count stays flat and the log shows no errors, the worker has not found a distinguished point yet; on larger curves the first one takes longer. Check the challenge on the <a href="/status">status page</a>, which refreshes about once a minute.</p>
   <h3 id="disconnected">The run shows Disconnected or the key shows Offline</h3>
   <p>No heartbeat has arrived for three minutes. Check that the worker process or container is still running (<code>docker ps</code>, <code>docker logs</code>) and that the machine can reach <code>https://ecc-challenges.com</code>. Restart it with the same state directory.</p>
   <h3 id="reporting">The run shows Reporting unavailable</h3>
@@ -37,10 +37,10 @@
   <h3 id="container-name">Docker says the container name is already in use</h3>
   <p>The container from your first <code>docker run</code> still exists. Find it with <code>docker ps -a</code> (dashboard commands name it <code>ecc-gpu-…</code> or <code>ecc-cpu-…</code>) and resume it with <code>docker start &lt;name&gt;</code> instead of running the creation command again.</p>
   <h3 id="state">A worker will not resume</h3>
-  <p>Use the same state directory, challenge, protocol and distinguished-point threshold that started the run. The worker's message says which one differs:</p>
+  <p>Use the same state directory and challenge that started the run. The worker's message says which one differs:</p>
   <ul>
     <li><code>state directory belongs to another campaign</code> or <code>another namespace</code>: set <code>ECC_CAMPAIGN</code> back to the challenge that created the directory, or use a new directory for the new challenge.</li>
-    <li><code>existing run has a different reporting threshold</code>: set <code>ECC_DP_WEIGHT</code> back to the run's value, or use a new directory.</li>
+    <li><code>state directory holds a retired protocol 1 run</code>: the original ECC2K-130 sigma worker is no longer accepted. Keep that directory as a record and start a protocol 2 worker in a new directory.</li>
     <li><code>worker and gateway namespaces differ; update the pinned image</code>: for Docker, remove the container and recreate it with the image digest on your dashboard and the same state directory (<code>docker restart</code> keeps the old image). For a native install, rerun the installer.</li>
     <li><code>run is closed</code>: the run was retired with <code>ECC_ACTION=close</code>. Keep that directory as a record and start a new run in a new one.</li>
     <li><code>public worker failed (BlockingIOError: …)</code> right after start (a <code>PermissionError</code> or <code>OSError</code> on Windows): another worker holds the directory's lock. Stop the duplicate; only one worker may use a directory at a time.</li>

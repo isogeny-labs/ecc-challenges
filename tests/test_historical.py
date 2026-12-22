@@ -15,6 +15,7 @@ import pytest
 from ecc_challenges import historical
 from ecc_challenges.queues import QueueWorker
 from ecc_challenges.service import Service
+from legacy_archive import LegacyArchive
 
 SOURCE = "ecc2k130-590183823895"
 
@@ -125,9 +126,10 @@ def test_backmatch_writes_the_lead_index_one_missed(database, aws_resources, set
     service = Service(database, storage, settings)
     service.upsert_account(1234, "contributor")
     key = service.authenticate(service.create_key(1234, "test GPU"))
-    run_id = service.register(key, str(uuid.uuid4()))["run_id"]
+    legacy = LegacyArchive(service)
+    run_id = legacy.register(key, str(uuid.uuid4()))["run_id"]
     point = 0b110
-    service.upload_batch(key, run_id, 0, dp(run_id << 48 | 1, 0b11) + dp(run_id << 48 | 2, point))
+    legacy.upload_batch(key, run_id, 0, dp(run_id << 48 | 1, 0b11) + dp(run_id << 48 | 2, point))
     with database.connection() as c:
         c.execute("UPDATE ecc_public.runs SET trusted_at=now() WHERE run_id=%s", (run_id,))
         c.execute("UPDATE ecc_public.batches SET audit_state='sampled'")
