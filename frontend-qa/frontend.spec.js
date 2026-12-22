@@ -57,17 +57,24 @@ for (const path of paths) {
   });
 }
 
-test('home challenge board leads into the setup guide', async ({page}) => {
+test('the catalogue opens on readable rows and filters by status from the keyboard', async ({page}) => {
   await page.goto(origin + '/');
-  const catalogue = page.locator('#campaigns');
-  await expect(catalogue.locator('a.name')).toHaveCount(24);
-  const order = await page.evaluate(() =>
-    !!(document.querySelector('#campaigns').compareDocumentPosition(document.querySelector('#how'))
-      & Node.DOCUMENT_POSITION_FOLLOWING));
-  expect(order).toBe(true);
-  await page.getByRole('link', {name: 'Explore the challenges'}).click();
-  await expect(page).toHaveURL(/#campaigns$/);
-  await expect(catalogue).toBeInViewport();
+  const board = page.getByRole('region', {name: /Certicom elliptic curve challenges/});
+  const rows = board.locator('a.name:visible');
+  await expect(rows).toHaveCount(24);
+  await expect(rows.nth(3)).toBeInViewport({ratio: 1});
+  await expect(board.locator('.row-status a').first()).toBeInViewport({ratio: 1});
+  expect(await board.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+  await page.getByRole('radio', {name: 'All (24)'}).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(rows).toHaveCount(14);
+  await expect(board.locator('a.name[href^="/results/"]:visible')).toHaveCount(0);
+  await page.keyboard.press('ArrowRight');
+  await expect(rows).toHaveCount(10);
+  await expect(board.locator('a.name[href^="/results/"]:visible')).toHaveCount(10);
+  await rows.first().click();
+  await expect(page).toHaveURL(/\/results\/ecc2-79$/);
 });
 
 test('menu and documentation links work with a keyboard', async ({page}) => {

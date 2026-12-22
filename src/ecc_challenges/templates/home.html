@@ -3,34 +3,166 @@
 {% import "_names.html" as names %}
 {% block title %}ECC Challenges · The Certicom collection{% endblock %}
 {% block description %}The 24 Certicom elliptic-curve challenges, their published results and the current project status.{% endblock %}
-{% block content %}
-<section class="hero">
-  <div>
-    <h1>The Certicom curve challenges</h1>
-    <p class="lead">Explore Certicom’s 24 curves, the ten published solutions, and this project’s live search.</p>
-    <div class="actions">
-      <a class="button" href="#campaigns">Explore the challenges</a>
-      <a class="button ghost" href="{% if signed_in %}/dashboard{% else %}/auth/github{% endif %}">{% if signed_in %}Open your dashboard{% else %}Join with GitHub{% endif %}</a>
-    </div>
-    <p class="note hero-help"><a href="#how">How to take part</a> · <a href="/status">Live status</a></p>
-  </div>
-  <figure class="figure">
-    <div class="plate">{% include "_curve.html" %}</div>
-    <figcaption><strong>Point addition on an elliptic curve.</strong> This illustration uses real numbers. The challenges use finite fields.</figcaption>
-  </figure>
-</section>
+{% block page_styles %}
+    :root{
+      --bg:#fcf9f5;--surface:#f7f2ed;--sunk:#eee7e0;--ink:#2b2520;--muted:#605650;--faint:#71635a;
+      --line:#dacfc6;--accent:#a53730;--accent-ink:#fff;--accent-soft:#a5373012;--ok:#246956;
+      --teal:#216b62;--sage:#466a32;--gold:#805509;--orange:#a04614;--coral:#a3383e;
+    }
+    @media (prefers-color-scheme:dark){:root{
+      --bg:#161312;--surface:#120f0e;--sunk:#302b27;--ink:#f3ece1;--muted:#c8bdb0;--faint:#b2a497;
+      --line:#423834;--accent:#ed8176;--accent-ink:#191311;--accent-soft:#ed817612;--ok:#92cbad;
+      --teal:#80c4b3;--sage:#a6c684;--gold:#e1b955;--orange:#f19c55;--coral:#f1807f;
+    }}
+    .wrap{max-width:960px}
+    .site-header{border:0}
+    .site-header .wrap{min-height:62px}
+    .brand svg{width:26px;height:26px}
+    .desktop-nav{gap:21px}
+    .desktop-nav .button{background:none;color:var(--accent);border:0;padding:8px 0}
+    main{padding-top:20px}
+    #catalogue-title{max-width:none;margin:0;font-size:clamp(1.75rem,3.7vw,2.35rem);line-height:1.12}
+    #catalogue-title em{color:var(--accent)}
+    .snapshot-note{color:var(--muted);font-size:.84rem;margin:6px 0;font-variant-numeric:tabular-nums}
+    .catalogue-tools,.catalogue-filters{display:flex;align-items:center;gap:22px}
+    .catalogue-tools{justify-content:space-between;flex-wrap:wrap;row-gap:0}
+    .catalogue-tools a{font-size:.88rem;text-decoration-color:var(--line);padding:8px 0}
+    .catalogue-filters label{position:relative;cursor:pointer;display:flex;align-items:center;gap:6px;margin:0;min-height:44px;
+      color:var(--muted);font-size:.96rem;border-bottom:2px solid transparent}
+    .catalogue-filters input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+    .catalogue-filters label:has(:checked){color:var(--ink);font-weight:600;border-color:var(--accent)}
+    .catalogue-filters label:has(:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+    .catalogue-filters label:hover{color:var(--ink)}
+    .catalogue-filters span{font-size:.86em;color:var(--faint)}
+    #campaigns:has([value=solved]:checked) tbody.open,
+    #campaigns:has([value=unsolved]:checked) tbody.solved{display:none}
 
+    #campaigns .table-wrap{background:none;border:none;border-radius:0;margin-top:5px}
+    .challenge-status{border-collapse:separate;border-spacing:0 2px;line-height:1.35;font-variant-numeric:tabular-nums}
+    .challenge-status th,.challenge-status td{padding:7px 10px;border:0}
+    .challenge-status thead th{background:none;color:var(--faint);font-size:.82rem;letter-spacing:0;font-weight:500}
+    .challenge-status thead th[colspan]{text-align:center}
+    .challenge-status thead th:first-child,.challenge-status .identity{padding-left:38px}
+    .challenge-status thead th:last-child,.challenge-status .row-status{padding-right:38px}
+    /* Individual rows already identify the field size and status. */
+    .challenge-status .size-row,.challenge-status tbody tr:first-child{display:none}
+    .challenge-status .size-row:not(:nth-child(2)) + tr td{border-top:5px solid var(--bg)}
+    #campaigns:has([value=all]:checked) tbody.solved tr:first-child{display:table-row}
+    .challenge-status th[scope=rowgroup]{padding:22px 0 8px;background:none;font-size:.95rem}
+
+    /* Apply one continuous tint per row, with the same scale as the field bars. */
+    .challenge-status tr{--tone:var(--teal)}
+    .challenge-status tr:has([data-bits="163"]){--tone:var(--sage)}
+    .challenge-status tr:has([data-bits="191"]){--tone:var(--gold)}
+    .challenge-status tr:has([data-bits="239"]){--tone:var(--orange)}
+    .challenge-status tr:has([data-bits="359"]){--tone:var(--coral)}
+    .challenge-status tr:is(.open,.not-started,.solved){
+      background:linear-gradient(90deg,color-mix(in srgb,var(--tone) 16%,var(--bg)),color-mix(in srgb,var(--tone) 4%,var(--bg)))}
+    .challenge-status tr:is(.open,.not-started,.solved):is(:hover,:focus-within){background:color-mix(in srgb,var(--tone) 21%,var(--bg))}
+    #campaigns tr td{background:none;color:var(--ink)}
+    .challenge-status .identity{position:relative}
+    .identity svg{position:absolute;width:17px;height:17px;top:9px;left:13px;fill:none;stroke:var(--tone);stroke-width:1.8;stroke-linecap:round}
+    #campaigns .name{font:650 .98rem/1.3 var(--sans);color:var(--ink);text-decoration:none}
+    .catalogue-level{margin-left:6px;font-size:.8rem;color:var(--tone);font-weight:500}
+    .curve-kind{color:var(--muted);font-size:.83rem;margin-top:2px}
+    .field-scale{width:15%}
+    .field-scale span{display:block;height:7px;background:linear-gradient(to right,var(--tone) var(--size),color-mix(in srgb,var(--ink) 13%,transparent) var(--size));
+      mask:repeating-linear-gradient(to right,#000 0 calc(100% / 14 - 1px),transparent calc(100% / 14 - 1px) calc(100% / 14))}
+    .challenge-status .work .bar{display:none}
+    #campaigns .not-started .reported{color:var(--faint)}
+    .challenge-status .work .pct{min-width:0;font-size:.94rem;font-weight:600}
+    .challenge-status .work-detail{font-size:.78rem;white-space:normal}
+    .row-status{position:relative;text-align:right;width:23%}
+    .row-status .tag{background:none;padding:2px 0;border:0;font-size:.91rem;color:var(--ink);text-decoration:none}
+    .row-status .tag::after{position:absolute;right:14px;top:50%;transform:translateY(-50%);content:"→";font:1.1rem var(--sans);color:var(--faint)}
+    .row-status .tag.solved,.row-status .tag.open{color:var(--ok)}
+    .not-started .tag{font:italic .98rem var(--serif);color:var(--muted)}
+    #campaigns tr:is(:hover,:focus-within) a{text-decoration:underline}
+    #campaigns .table-note,#campaigns .names-key{max-width:82ch;margin:16px 0 0}
+
+    @media (max-width:860px){
+      .wrap{width:calc(100% - 32px)}
+      .challenge-status th,.challenge-status td{padding-inline:6px}
+      .field-scale{width:11%}
+      .challenge-status thead th:first-child,.challenge-status .identity{padding-left:32px}
+      .identity svg{left:9px}
+      .challenge-status thead th:last-child,.challenge-status .row-status{padding-right:28px}
+      .row-status .tag::after{right:8px}
+    }
+    @media (max-width:740px){
+      main{padding-top:19px}
+      .site-header .wrap{min-height:56px}
+      .snapshot-note{font-size:.77rem}
+      .catalogue-filters{gap:16px}
+      .catalogue-filters label{font-size:.88rem;gap:4px}
+      .challenge-status,.challenge-status tbody{display:block}
+      .challenge-status thead{position:absolute;clip-path:inset(50%);overflow:hidden;width:1px;height:1px}
+      .challenge-status tr:is(.open,.not-started,.solved){
+        display:grid;grid-template-columns:3rem minmax(0,1fr) 3.5rem minmax(0,40%);gap:6px 8px;
+        grid-template-areas:"curve curve curve status" "bits scale expected work";align-items:center;padding:10px;margin-bottom:2px}
+      .challenge-status .size-row:not(:nth-child(2)) + tr{margin-top:7px}
+      #campaigns tr td{padding:0;border:0;white-space:normal;font-size:.76rem}
+      .challenge-status .identity{grid-area:curve}
+      .identity svg{position:static;width:14px;height:14px;vertical-align:-2px;margin-right:2px}
+      #campaigns .name{font-size:.91rem}
+      .catalogue-level{font-size:.72rem;margin-left:2px}
+      .curve-kind{font-size:.75rem}
+      .challenge-status td:nth-child(2){grid-area:bits;text-align:left}
+      .challenge-status td:nth-child(2)::after{content:" bits"}
+      .field-scale{grid-area:scale;width:100%}
+      .field-scale span{height:5px}
+      .not-started .reported,.row-status .tag::after{display:none}
+      .challenge-status .expected{grid-area:expected;text-align:left}
+      .expected::before{content:"Est. ";color:var(--muted)}
+      .reported{grid-area:work}
+      .reported:has(.progress-primary)::before{content:"Work ";color:var(--muted)}
+      .challenge-status .work .pct,.challenge-status .row-status .tag{font-size:.81rem}
+      .challenge-status .work-detail{font-size:.71rem}
+      .row-status{grid-area:status;width:auto}
+      .challenge-status th[scope=rowgroup]{white-space:normal}
+    }
+    @media (max-width:520px){
+      .catalogue-tools{gap:0 8px}
+      .catalogue-tools a{font-size:.78rem}
+      .catalogue-tools .live-label{display:none}
+      .catalogue-filters{gap:clamp(12px,4vw,18px)}
+    }
+    @media (max-width:355px){.catalogue-tools a{display:none}}
+{% endblock %}
+{% block content %}
 {% set open_rows = snapshot.campaigns|selectattr("received_points", "ne", none)|list if snapshot else [] %}
 {% set imported = (snapshot.total_historical_points or 0) if snapshot else 0 %}
 {% set k130_row = snapshot.campaigns|selectattr("id", "equalto", "ecc2k-130")|first if snapshot else none %}
 {% set flagship = (k130_row.including_historical or k130_row) if k130_row else none %}
 {% set unsolved = challenges|rejectattr("solved_in_2009")|list|length %}
 {% set accepting = open_rows|rejectattr("solved_in_2009")|list|length %}
-<section class="section" id="campaigns">
-  <div class="section-head"><h2 id="catalogue-title">The 24 challenges</h2><p class="muted">Names, sizes and expected work are from <a href="{{ catalog_source }}">Certicom's {{ catalog_date|longdate }} document</a>. Work so far is estimated from stored points.</p></div>
-  <p class="table-scroll-hint">Scroll sideways to see progress and status.</p>
+{% set max_bits = challenges|map(attribute="field_bits")|max %}
+<section id="campaigns">
+  <h1 id="catalogue-title"><em>Certicom</em> elliptic curve challenges</h1>
+  <p class="snapshot-note">
+    {% if snapshot and snapshot.as_of %}
+      Project figures as of <time datetime="{{ snapshot.as_of }}">{{ snapshot.as_of[:16].replace("T", " ") }} UTC</time>.
+    {% elif not snapshot %}
+      Live figures are unavailable. The catalogue still shows the published results.
+    {% else %}
+      The update time for these figures is unavailable.
+    {% endif %}
+  </p>
+  <div class="catalogue-tools">
+    <div class="catalogue-filters" role="radiogroup" aria-label="Filter challenges">
+      {% for key, label, count in [('all', 'All', challenges|length), ('unsolved', 'Unsolved', unsolved), ('solved', 'Solved', challenges|length - unsolved)] %}
+      <label><input type="radio" name="show" value="{{ key }}"{% if loop.first %} checked{% endif %}>
+        {{ label }} <span>({{ count }})</span>
+      </label>
+      {% endfor %}
+    </div>
+    <a href="/status"><span class="live-label">Live </span>Status <span aria-hidden="true">→</span></a>
+  </div>
   <div class="table-wrap" role="region" aria-labelledby="catalogue-title" tabindex="0"><table class="challenge-status">
-    <thead><tr><th>Challenge</th><th class="num">Bits</th><th>Level</th><th class="num">Expected ops</th><th class="num">Work so far</th><th>Status</th></tr></thead>
+    <thead><tr>
+      <th scope="col">Curve</th><th scope="col" colspan="2">Field size (bits)</th>
+      <th scope="col" class="num">Expected ops</th><th scope="col" class="num">Work so far</th><th scope="col" class="num">Status</th>
+    </tr></thead>
     {% for solved, group in challenges|sort(attribute="family_order")|sort(attribute="field_bits")|groupby("solved_in_2009") %}
     <tbody class="{{ 'solved' if solved else 'open' }}">
     <tr><th scope="rowgroup" colspan="6">{% if solved %}Solved<small>{{ group|length }} challenges, closed between 1997 and 2004</small>{% else %}Unsolved<small>{{ group|length }} challenges, smallest first</small>{% endif %}</th></tr>
@@ -41,19 +173,32 @@
       {% set is_open = row and row.received_points is not none %}
       {% set state = "solved" if solved else "open" if is_open else "not-started" %}
       <tr class="{{ state }}">
-        <td><a class="name" href="/{{ 'results' if solved else 'challenges' }}/{{ challenge.id }}">{{ challenge.public().name }}</a>{{ names.kind(challenge) }}<small class="catalogue-level">{{ level_labels[challenge.level] }}</small></td>
+        <td class="identity">
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            {% if challenge.curve_type == "koblitz" %}<path d="M17 2C12 9 3 4 3 10s9 1 14 8"/><circle cx="12" cy="10" r="1"/>
+            {% elif challenge.curve_type == "binary" %}<path d="M17 3C13 12 11 6 6 6s-5 11 0 11 7-12 11-2"/>
+            {% else %}<path d="M17 2C14 6 10 7 10 10s4 4 7 8"/><circle cx="4" cy="10" r="2.5"/>{% endif %}
+          </svg>
+          <a class="name" href="/{{ 'results' if solved else 'challenges' }}/{{ challenge.id }}">{{ challenge.public().name }}</a>
+          <small class="catalogue-level">{{ level_labels[challenge.level] }}</small>
+          {{ names.kind(challenge) }}
+        </td>
         <td class="num">{{ challenge.field_bits }}</td>
-        <td>{{ level_labels[challenge.level] }}</td>
-        <td class="num">{{ work.expected(challenge) }}</td>
-        <td class="num">{% if solved %}{{ work.solved(challenge) }}{% else %}{{ work.done(row) }}{% endif %}</td>
-        <td>{% if solved %}{{ work.solved_status(challenge, challenge.public().name) }}{% elif is_open %}<a class="tag open" href="/challenges/{{ challenge.id }}">Accepting work</a>{% else %}<a class="tag" href="/challenges/{{ challenge.id }}">{{ "Not open yet" if snapshot else "Status unavailable" }}</a>{% endif %}</td>
+        <td class="field-scale" data-bits="{{ bits }}" aria-hidden="true">
+          <span style="--size:{{ 100 * bits / max_bits }}%"></span>
+        </td>
+        <td class="num expected">{{ work.expected(challenge) }}</td>
+        <td class="num reported">{% if solved %}{{ work.solved(challenge) }}{% else %}{{ work.done(row) }}{% endif %}</td>
+        <td class="row-status">{% if solved %}{{ work.solved_status(challenge, challenge.public().name) }}{% elif is_open %}<a class="tag open" href="/challenges/{{ challenge.id }}">Accepting work</a>{% else %}<a class="tag" href="/challenges/{{ challenge.id }}">{{ "Not open yet" if snapshot else "Status unavailable" }}</a>{% endif %}</td>
       </tr>
     {% endfor %}
     {% endfor %}
     </tbody>
     {% endfor %}
   </table></div>
-  <p class="table-note">Expected ops is Certicom's estimate of the curve operations rho needs, as a power of two. Work so far multiplies the stored distinguished points by the average walk length between them; the bar is that work as a share of what this project's walk expects. A solved challenge is done: its published result closes it, whatever test runs have stored here. Solve dates and names are from section 6.1 of Certicom's 2009 challenge document. {% if not multicurve_enabled %}Other challenges open once a worker and an independent verifier for them pass live checks.{% endif %}</p>
+  <p class="table-note">Row colors shift from teal to coral as field size increases. Each bar compares the field size with the largest in the catalogue.
+    <a href="{{ catalog_source }}">Certicom’s {{ catalog_date|longdate }} report</a> lists the expected operations, solve dates and contributors.</p>
+  <p class="table-note">Work so far is estimated from stored points and shown as a share of the project’s expected work. Published results mark a challenge as solved regardless of local test runs.{% if not multicurve_enabled %} Other challenges open once a worker and an independent verifier pass live checks.{% endif %}</p>
   {{ names.key() }}
 </section>
 
@@ -64,15 +209,6 @@
   <div class="stat"><dt>Archived points</dt><dd>{% if snapshot %}{{ "{:,}".format(snapshot.total_archived_points + imported) }}{% else %}—{% endif %}<small>{% if imported %}incl. {{ "{:,}".format(imported) }} from the earlier run{% else %}distinguished points stored{% endif %}</small></dd></div>
   <div class="stat"><dt>Active runs</dt><dd>{% if snapshot %}{{ "{:,}".format(open_rows|sum(attribute="recent_runs_24h")) }}{% else %}—{% endif %}<small>seen in the last 24 hours</small></dd></div>
 </dl>
-<p class="snapshot-note">
-  {% if snapshot and snapshot.as_of %}
-    Project figures as of <time datetime="{{ snapshot.as_of }}">{{ snapshot.as_of[:16].replace("T", " ") }} UTC</time>.
-  {% elif not snapshot %}
-    Live figures are unavailable. The catalogue still shows the published results.
-  {% else %}
-    The update time for these figures is unavailable.
-  {% endif %}
-</p>
 
 <section class="section" id="how">
   <div class="section-head"><h2>How to take part</h2><p class="muted">{% if multicurve_enabled %}Choose the setup for your machine.{% else %}About ten minutes if Docker and the NVIDIA Container Toolkit are already installed.{% endif %}</p></div>
