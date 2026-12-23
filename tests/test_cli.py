@@ -82,7 +82,33 @@ def test_keys_create_prints_the_secret_once(monkeypatch, tmp_path, capsys):
     captured = capsys.readouterr()
     assert captured.out.strip() == "ecc1_new_secret"
     assert "shown once" in captured.err
-    assert calls["call"] == ("POST", "/v1/account/keys", {"label": "rig"})
+    # A new key is a worker key unless --scope account is given.
+    assert calls["call"] == ("POST", "/v1/account/keys", {"label": "rig", "scope": "worker"})
+    assert cli.main(["--key-file", key_file, "keys", "create", "--label", "term",
+                     "--scope", "account"]) == 0
+    assert calls["call"] == ("POST", "/v1/account/keys", {"label": "term", "scope": "account"})
+    assert "Scope: account" in capsys.readouterr().err
+
+
+def test_keys_create_with_a_worker_key_names_the_fix(monkeypatch, tmp_path, capsys):
+    key_file = write_key(tmp_path)
+    message = cli._error_message(
+        403, b'{"error": "an account-scoped key is required to manage keys"}', {})
+    assert "--scope account" in message and "ecc login" in message
+
+
+def test_keys_list_shows_the_scope(monkeypatch, tmp_path, capsys):
+    key_file = write_key(tmp_path)
+
+    def fake_request(args, method, path, payload=None, *, key=None):
+        return {"keys": [{"id": "a" * 24, "label": "rig", "scope": "worker", "revoked_at": None,
+                          "worker_active": True, "created_at": "2026-12-22T00:00:00+00:00",
+                          "last_used_at": None, "points_received": 5}]}
+
+    monkeypatch.setattr(cli, "request", fake_request)
+    assert cli.main(["--key-file", key_file, "keys"]) == 0
+    out = capsys.readouterr().out
+    assert "Scope" in out and "worker" in out
 
 
 def test_leaderboard_show_and_hide(monkeypatch, tmp_path, capsys):

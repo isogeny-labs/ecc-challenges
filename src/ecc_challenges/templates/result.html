@@ -3,7 +3,7 @@
 {% block description %}Published solution for {{ result.challenge.name }}: the recovered private scalar, public point, curve parameters and Certicom's original source.{% endblock %}
 {% block content %}
 {% set curve = result.instance %}
-<p class="crumbs"><a href="/status#challenges">All challenges</a> / {{ result.challenge.name }}</p>
+<p class="crumbs"><a href="/status#challenges">All challenges</a> / <a href="/challenges/{{ result.challenge.id }}">{{ result.challenge.name }}</a> / Result</p>
 <h1>{{ result.challenge.name }}</h1>
 <p class="lead">The solution to this {{ result.challenge.field_bits }}-bit challenge, as recorded by Certicom.</p>
 <p><span class="tag result-solved">Solved</span> <span class="muted">on <time datetime="{{ result.solved_on }}">{{ result.solved_date }}</time>, reported by {{ result.communicated_by }}</span></p>
@@ -48,4 +48,8 @@
   <p>Section {{ result.source_section }} of <a href="{{ result.source_url }}">Certicom's 2009 challenge document</a> publishes the solution, the date and the name above. The curve and public point are listed in <a href="{{ result.parameter_source_url }}">Appendix A</a>.</p>
   <p class="muted">This is a historical result from before this gateway began collecting work.</p>
 </section>
+<nav class="page-shortcuts" aria-label="Browse Certicom challenges">
+  <a href="/challenges/{{ result.challenge.id }}">Challenge details</a>
+  <a href="/status#challenges">All 24 challenges</a>
+</nav>
 {% endblock %}

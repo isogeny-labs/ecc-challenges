@@ -119,6 +119,30 @@ def test_tag_manager_nonce_is_fresh_for_each_response():
     assert nonces[0] not in second.headers["content-security-policy"]
 
 
+def test_challenge_details_link_to_adjacent_certicom_challenges():
+    with TestClient(application(), base_url="https://ecc-challenges.com") as client:
+        for index, challenge in enumerate(CHALLENGES):
+            page = Links(client.get(f"/challenges/{challenge.id}").text)
+            challenge_links = [href for href in page.hrefs if href.startswith("/challenges/")]
+            expected = []
+            if index > 0:
+                expected.append(f"/challenges/{CHALLENGES[index - 1].id}")
+            if index + 1 < len(CHALLENGES):
+                expected.append(f"/challenges/{CHALLENGES[index + 1].id}")
+            assert challenge_links == expected, challenge.id
+            assert "/status#challenges" in page.hrefs
+
+
+@pytest.mark.parametrize("challenge", [item for item in CHALLENGES if item.solved_in_2009])
+def test_solved_results_link_back_to_challenge(challenge):
+    with TestClient(application(), base_url="https://ecc-challenges.com") as client:
+        response = client.get(f"/results/{challenge.id}")
+    assert response.status_code == 200
+    links = Links(response.text)
+    assert links.hrefs.count(f"/challenges/{challenge.id}") == 2
+    assert "/status#challenges" in links.hrefs
+
+
 def test_all_site_documentation_links_and_fragments_resolve():
     paths = ["/", "/status", "/docs", "/help", "/pollard-rho"]
     paths += [f"/challenges/{challenge.id}" for challenge in CHALLENGES]

@@ -30,6 +30,17 @@ infrastructure definitions at the reviewed commit.
   files is never reused: the worker exits `state_unusable` and keeps the
   directory as a record.
 
+- **Key scopes added** (finding 1 below, fixed after the review). Every key
+  in `ecc_public.api_keys` carries a `scope`, `worker` or `account`
+  (`sql/013_api_key_scope.sql`). `POST /v1/account/keys` and
+  `POST /v1/account/keys/{id}/revoke` answer 403 to a `worker` key; the
+  dashboard form and `ecc keys create --scope` choose the scope, and both
+  issue `worker` keys by default. Keys that existed before the migration are
+  `account` keys, so no deployed worker or terminal lost a right at deploy
+  time; owners should re-issue worker keys as `worker` over time. Tests cover
+  the 403 for a worker key, success for an account key and the pre-migration
+  default.
+
 ## Verified as sound
 
 | Area | What was checked |
@@ -51,13 +62,16 @@ infrastructure definitions at the reviewed commit.
 
 ## Findings not changed in this pass
 
-1. **Worker keys can manage keys (medium, design).** A bearer key is also
-   accepted by `POST /v1/account/keys` and `DELETE /v1/account/keys/{id}`,
-   which the CLI relies on. A key stolen from a worker host therefore lets
-   the thief mint a replacement key before the user notices, or revoke the
-   user's other keys. Recommended fix: a scope on each key (`worker` or
-   `account`), set at creation on the dashboard, and the CLI asks for an
-   account-scoped key. Not changed here because it alters the CLI contract.
+1. **Worker keys can manage keys (medium, design). Fixed since the review,
+   see "Changes made" above.** A bearer key was also accepted by `POST
+   /v1/account/keys` and `POST /v1/account/keys/{id}/revoke`, which the CLI
+   relies on. A key stolen from a worker host therefore let the thief mint a
+   replacement key before the user noticed, or revoke the user's other keys.
+   The fix is the recommended one: a scope on each key (`worker` or
+   `account`), set at creation on the dashboard or with `ecc keys create
+   --scope`, and the CLI needs an account-scoped key for those two commands.
+   Remaining exposure: keys issued before the scope existed are `account`
+   keys until their owner re-issues them.
 2. **Proxy trust (low).** The service runs with
    `--forwarded-allow-ips "*"`. It is reachable only through the ALB, whose
    security group is the sole ingress, and the service never uses the client

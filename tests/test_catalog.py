@@ -391,12 +391,17 @@ def test_new_key_panel_gives_end_to_end_commands_with_the_key():
                        "headers": [], "session": {"github_id": 1},
                        "scheme": "https", "server": ("ecc-challenges.com", 443)})
     key = "ecc1_" + "0123456789abcdef01234567" + "_" + "A" * 43
-    for enabled in (False, True):
-        page = TEMPLATES.get_template("dashboard.html").render(
-            request=request, login="me", keys=[], csrf="x", issued=key, challenges=CHALLENGES,
-            worker_image="example.invalid/image@sha256:" + "a" * 64, multicurve_enabled=enabled,
+
+    def render(scope, enabled):
+        return TEMPLATES.get_template("dashboard.html").render(
+            request=request, login="me", keys=[], csrf="x", issued=key, issued_scope=scope,
+            challenges=CHALLENGES, multicurve_enabled=enabled,
+            worker_image="example.invalid/image@sha256:" + "a" * 64,
             cpu_worker_image="", selected_campaign="ecc2k-130", client_os="macos", activity=None,
             names={"ecc2k-130": "ECC2K-130"})
+
+    for enabled in (False, True):
+        page = render("worker", enabled)
         campaign = "ECC_CAMPAIGN=ecc2k-130 " if enabled else ""
         assert (f"curl -fsSL https://ecc-challenges.com/install.sh | {campaign}ECC_API_KEY={key} sh"
                 in page)
@@ -407,6 +412,16 @@ def test_new_key_panel_gives_end_to_end_commands_with_the_key():
         # The bare key stays available for Docker and other recipes.
         assert f'<div class="code secret">{key}</div>' in page
         assert "(umask 077; cat > ~/.config/ecc-challenges/api-key)" in page
+
+    # An account key creates and revokes keys; it must not be offered to a
+    # worker host, where the installer would save it as the worker's key.
+    account = render("account", True)
+    # Step 2 still documents the installers; what must not appear anywhere is
+    # the account key inside one of their commands.
+    assert f"ECC_API_KEY={key}" not in account
+    assert f"$env:ECC_API_KEY = '{key}'" not in account
+    assert "ecc login" in account and "keep it off worker machines" in account
+    assert f'<div class="code secret">{key}</div>' in account
 
 
 def test_sigma_thresholds_share_work_before_collision_probability():

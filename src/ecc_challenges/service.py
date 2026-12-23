@@ -13,7 +13,7 @@ from .work import sigma_dp_log2
 from uuid import UUID
 
 from .protocol import CAMPAIGN, RECORD_BYTES
-from .security import generate_key, parse_and_digest, same_digest
+from .security import KEY_SCOPES, generate_key, parse_and_digest, same_digest
 
 
 class Rejected(Exception):
@@ -80,7 +80,7 @@ class Service:
                     SELECT key_id,sum(points_received) AS points_received
                     FROM run_activity GROUP BY key_id
                 )
-                SELECT k.id,k.label,k.created_at,k.revoked_at,k.last_used_at,
+                SELECT k.id,k.label,k.scope,k.created_at,k.revoked_at,k.last_used_at,
                        k.last_ping_at,coalesce(a.points_received,0) AS points_received,
                        (k.revoked_at IS NULL AND owner.suspended_at IS NULL AND
                         coalesce(k.last_ping_at > now()-interval '3 minutes',false)) AS worker_active
@@ -264,10 +264,14 @@ class Service:
             "Waiting for checks" if run["pending"] else "Up to date" if run["batches"] else "No submissions yet")
         return run
 
-    def create_key(self, account_id: int, label: str) -> str:
+    def create_key(self, account_id: int, label: str, scope: str = "worker") -> str:
+        """Issue a key. ``scope`` is ``worker`` (runs, uploads, heartbeats and
+        reading the account) or ``account`` (also creating and revoking keys)."""
         label = label.strip()
         if not 1 <= len(label) <= 80:
             raise Rejected(400, "key name must be 1 to 80 characters")
+        if scope not in KEY_SCOPES:
+            raise Rejected(400, "scope must be worker or account")
         key_id, value, digest = generate_key(self.settings.key_pepper)
         with self.db.connection() as conn:
             account = conn.execute("SELECT suspended_at FROM ecc_public.accounts WHERE github_id=%s FOR UPDATE",
@@ -281,9 +285,9 @@ class Service:
             if recent:
                 raise Rejected(429, "wait one minute before creating another key", 60)
             conn.execute("""
-                INSERT INTO ecc_public.api_keys(id,account_id,label,digest)
-                VALUES (%s,%s,%s,%s)
-            """, (key_id, account_id, label, digest))
+                INSERT INTO ecc_public.api_keys(id,account_id,label,digest,scope)
+                VALUES (%s,%s,%s,%s,%s)
+            """, (key_id, account_id, label, digest, scope))
         return value
 
     def revoke_key(self, account_id: int, key_id: str) -> None:
@@ -310,7 +314,7 @@ class Service:
         key_id, digest = parsed
         with self.db.connection() as conn:
             row = conn.execute("""
-                SELECT k.id,k.account_id,k.digest,k.revoked_at,a.suspended_at
+                SELECT k.id,k.account_id,k.digest,k.revoked_at,k.scope,a.suspended_at
                 FROM ecc_public.api_keys k JOIN ecc_public.accounts a ON a.github_id=k.account_id
                 WHERE k.id=%s FOR UPDATE OF k
             """, (key_id,)).fetchone()
@@ -329,7 +333,7 @@ class Service:
             """, (cost, heartbeat, heartbeat, key_id, cost)).fetchone()
             if not limited:
                 raise Rejected(429, "API key rate limit exceeded", 15)
-            return {"id": key_id, "account_id": row["account_id"]}
+            return {"id": key_id, "account_id": row["account_id"], "scope": row["scope"]}
 
     def _charge_daily_bytes(self, conn, key: dict, length: int) -> None:
         # The former three-key cap bounded total account uploads indirectly.

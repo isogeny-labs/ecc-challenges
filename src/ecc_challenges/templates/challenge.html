@@ -72,12 +72,13 @@
   <p class="table-note">Source: <a href="{{ catalog_source }}">Certicom's 2009 challenge document</a>. Solve dates are from its section 6.1.</p>
 </section>
 
-<section class="section">
-  <div class="section-head"><h2>Other challenges</h2><p class="muted">All 24 in Certicom's list.</p></div>
-  <ul class="links">
+<nav class="page-shortcuts" aria-label="Browse Certicom challenges">
+  <a href="/status#challenges">All 24 challenges</a>
   {% for item in challenges %}
-    <li><a href="/challenges/{{ item.id }}"{% if item.id == challenge.id %} aria-current="page"{% endif %}>{{ item.public().name }}</a>{% if item.solved_in_2009 %} <span class="note">· solved {{ solved_dates[item.id] }}</span>{% elif item.contribution == "ecc2k130_gpu_v1" or multicurve_enabled %} <span class="note">· accepting work</span>{% else %} <span class="note">· not open yet</span>{% endif %}</li>
+    {% if item.id == challenge.id %}
+      {% if loop.previtem is defined %}<a href="/challenges/{{ loop.previtem.id }}">← Previous: {{ loop.previtem.public().name }}</a>{% endif %}
+      {% if loop.nextitem is defined %}<a href="/challenges/{{ loop.nextitem.id }}">Next: {{ loop.nextitem.public().name }} →</a>{% endif %}
+    {% endif %}
   {% endfor %}
-  </ul>
-</section>
+</nav>
 {% endblock %}

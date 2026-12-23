@@ -7,6 +7,11 @@ verification detail, closing a protocol 2 run and the leaderboard listing.
 
 No command prints a stored key. ``ecc keys create`` prints the new secret once,
 as the website does.
+
+Keys carry a scope. A ``worker`` key (the default when creating one) runs
+workers and reads the account; creating and revoking keys needs an ``account``
+key, so ``ecc login`` should be given an account key when the terminal is used
+to manage keys, and a key saved on a worker host should stay a worker key.
 """
 
 from __future__ import annotations
@@ -80,6 +85,9 @@ def _error_message(status: int, body: bytes, headers) -> str:
     message = message or f"HTTP {status}"
     if status == 401:
         return f"{message}; run 'ecc login' with a current key"
+    if status == 403 and "account-scoped" in message:
+        return (f"{message}; create one on the dashboard (scope: account) or with "
+                "'ecc keys create --scope account' from an account key, then 'ecc login'")
     if status == 429:
         retry = headers.get("Retry-After") if headers else None
         return f"{message}" + (f"; retry in {retry}s" if retry else "")
@@ -218,20 +226,23 @@ def command_keys(args) -> int:
     for key in keys:
         state = ("revoked" if key.get("revoked_at") else
                  "active" if key.get("worker_active") else "idle")
-        rows.append([str(key.get("id", "")), str(key.get("label", "")), state,
+        rows.append([str(key.get("id", "")), str(key.get("label", "")),
+                     str(key.get("scope", "account")), state,
                      stamp(key.get("created_at")), stamp(key.get("last_used_at")),
                      points(key.get("points_received", 0))])
-    print(table(rows, ["ID", "Label", "State", "Created", "Last used", "Points"]))
+    print(table(rows, ["ID", "Label", "Scope", "State", "Created", "Last used", "Points"]))
     return 0
 
 
 def command_keys_create(args) -> int:
-    data = account_request(args, "POST", "/v1/account/keys", {"label": args.label})
+    data = account_request(args, "POST", "/v1/account/keys",
+                           {"label": args.label, "scope": args.scope})
     if args.json:
         print(json.dumps(data, indent=2, sort_keys=True))
         return 0
     print(data["key"])
-    print("This secret is shown once. Save it as your ECC_API_KEY_FILE.", file=sys.stderr)
+    print(f"This secret is shown once. Save it as your ECC_API_KEY_FILE. Scope: {args.scope}.",
+          file=sys.stderr)
     return 0
 
 
@@ -364,6 +375,9 @@ def build_parser() -> argparse.ArgumentParser:
     key_commands = keys.add_subparsers(dest="action", metavar="ACTION")
     create = key_commands.add_parser("create", help="create a key and print its secret once")
     create.add_argument("--label", required=True, help="a name for the key")
+    create.add_argument("--scope", choices=("worker", "account"), default="worker",
+                        help="worker (default): run workers and read the account; "
+                             "account: also create and revoke keys")
     create.set_defaults(func=command_keys_create)
     revoke = key_commands.add_parser("revoke", help="revoke a key by ID")
     revoke.add_argument("key_id")
