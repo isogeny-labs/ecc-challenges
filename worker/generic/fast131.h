@@ -579,7 +579,8 @@ struct Params {
     u32 walk;          // WALK_V2, WALK_V3 or WALK_V4
     u32 dp_bits;
     u32 table_log2;    // v3/v4: log2 of the r-adding table size
-    u32 escape;        // v4: index of the escape jump (= table size)
+    u32 escape_base;   // v4: first escape entry index (= table size)
+    u32 escape_count;  // v4: number of escape entries (power of two)
     u32 anchor_log2;   // v4: cycle anchors every 2^anchor_log2 steps
     u32 field_bytes;   // v2 digest width
     u32 has_db;        // some jump carries a b coefficient (production tables do not)
@@ -602,6 +603,9 @@ template <class FD> struct Lane {
     u32 index;                        // next jump for v2 and v3
     u32 mode, count, length;
     u32 fcur_ok, fprev_ok, anchor_ok, anchor_lo;
+    u64 hist[16];                     // v4: last 16 fingerprints, oldest at hist_pos
+    u32 hist_pos, hist_count;         // next write slot; entries present (<= 16)
+    u32 escape_hi, has_escape_hi;     // v4: forced table jump for the next step
 };
 
 // v2: SHA-256 over the big-endian canonical coordinates.
@@ -650,23 +654,32 @@ HD inline void classify(ECC_THREAD Lane<FD>& L, typename FD::C c, Params prm) {
 }
 
 // v4 bookkeeping after a finite step to the point whose fingerprint is now
-// fcur (fprev: the point it came from).
-//   NORMAL : fcur equal to the fingerprint two points back is a 2-cycle;
-//            fcur equal to the anchor is a cycle of the anchor's age.
+// fcur.
+//   NORMAL : a fingerprint repeated within the last 16 steps is a cycle of
+//            that period (the canonical point is determined by x, so an x
+//            repeat is a point repeat); the anchor catches longer cycles.
 //   FINDMIN: walk once around the cycle keeping its least fingerprint.
-//   SEEK   : walk to that point, then take the escape jump instead of the
-//            table jump (choose_jump). The escape depends only on the cycle,
-//            so walks that share a cycle leave it to the same point.
+//   SEEK   : walk to that point, then take a cycle-dependent escape jump
+//            instead of the table jump (choose_jump). The escape is chosen
+//            by the cycle's least fingerprint, so different cycles use
+//            different displacements and cannot pair up into a closed trap:
+//            a single fixed displacement D satisfies -( -(P + D) + D ) = P,
+//            so escaping one cycle into another and escaping back returns
+//            to the first cycle forever.
 template <class FD>
-HD inline void track_cycles(ECC_THREAD Lane<FD>& L, Params prm, u64 two_back,
-                            u32 two_back_ok) {
+HD inline void track_cycles(ECC_THREAD Lane<FD>& L, Params prm) {
     const u64 fp = L.fcur;
     if (L.mode == MODE_NORMAL) {
-        if (two_back_ok && fp == two_back) {
-            L.mode = MODE_SEEK;
-            L.target = L.fprev < fp ? L.fprev : fp;
-            L.count = 2;
-        } else if (L.anchor_ok && fp == L.anchor) {
+        for (u32 d = 2; d <= 16 && L.hist_count >= d; ++d) {
+            if (fp == L.hist[(L.hist_pos + 16 - d) % 16]) {
+                L.mode = MODE_FINDMIN;
+                L.length = d;
+                L.count = d;
+                L.target = fp;
+                break;
+            }
+        }
+        if (L.mode == MODE_NORMAL && L.anchor_ok && fp == L.anchor) {
             L.mode = MODE_FINDMIN;
             L.length = u32(L.steps) - L.anchor_lo;
             L.count = L.length;
@@ -679,6 +692,9 @@ HD inline void track_cycles(ECC_THREAD Lane<FD>& L, Params prm, u64 two_back,
             L.count = L.length;
         }
     }
+    L.hist[L.hist_pos] = fp;
+    L.hist_pos = (L.hist_pos + 1) % 16;
+    if (L.hist_count < 16) ++L.hist_count;
     if ((L.steps & ((u64(1) << prm.anchor_log2) - 1)) == 0) {
         L.anchor = fp;
         L.anchor_lo = u32(L.steps);
@@ -687,10 +703,22 @@ HD inline void track_cycles(ECC_THREAD Lane<FD>& L, Params prm, u64 two_back,
 }
 
 template <class FD> HD inline u32 choose_jump(ECC_THREAD Lane<FD>& L, Params prm) {
+    // The second half of a two-stage escape: the jump forced by the escape
+    // taken on the previous step. It uses a table jump chosen from a
+    // different fingerprint byte, so the total escape displacement
+    // (escape_k +/- table jump) cannot cancel against another cycle's
+    // escape displacement; a single-displacement escape would pair with
+    // itself under the negation map.
+    if (L.has_escape_hi) {
+        L.has_escape_hi = 0;
+        return L.escape_hi;
+    }
     if (prm.walk == WALK_V4 && L.mode == MODE_SEEK) {
         if (L.fcur == L.target) {
             L.mode = MODE_NORMAL;
-            return prm.escape;
+            L.escape_hi = (L.target >> 8) & 31;
+            L.has_escape_hi = 1;
+            return prm.escape_base + (L.target & (prm.escape_count - 1));
         }
         if (--L.count == 0) L.mode = MODE_NORMAL;
     }
@@ -715,10 +743,13 @@ template <class FD> HD inline void begin_lane(ECC_THREAD Lane<FD>& L, typename F
     L.mode = MODE_NORMAL; L.count = 0; L.length = 0;
     L.fcur = L.fprev = L.anchor = L.target = 0;
     L.fcur_ok = L.fprev_ok = L.anchor_ok = 0; L.anchor_lo = 0;
+    L.hist_pos = 0; L.hist_count = 0;
+    L.escape_hi = 0; L.has_escape_hi = 0;
     if (!L.active || L.infinity) return;
     const u32 active = L.active;
     classify(L, c, prm);
     L.active = active;  // the starting point is never itself reported
+    L.hist[0] = L.fcur; L.hist_pos = 1; L.hist_count = 1;  // seed the window
 }
 
 // Advances lanes[0..count) by at most `steps` transitions, sharing one field
@@ -783,10 +814,8 @@ HD inline void walk_batch(typename FD::C c, const F131_DEV Entry<FD>* table, Par
                 continue;
             }
             if (prm.walk == WALK_V4) canonicalize(L, c, prm);
-            const u64 two_back = L.fprev;
-            const u32 two_back_ok = L.fprev_ok;
             classify(L, c, prm);
-            if (prm.walk == WALK_V4 && L.active) track_cycles(L, prm, two_back, two_back_ok);
+            if (prm.walk == WALK_V4 && L.active) track_cycles(L, prm);
         }
     }
 }
