@@ -103,7 +103,7 @@ mkdir -p ~/.config/ecc-challenges
     {% endfor %}
     </tbody>
   </table></div>
-  <p class="table-note">Protocol 1 (ECC2K-130 sigma) batches are checked by replaying a sample; "Not selected" means the batch was not in the sample. Protocol 2 points are each checked against the curve.</p>
+  <p class="table-note">Every point is checked against the curve before it is indexed. Batches from the retired protocol 1 (the original ECC2K-130 sigma worker) were checked by replaying a sample; "Not selected" means such a batch was not in the sample.</p>
   {% endif %}
   {% endif %}
 </section>
@@ -111,25 +111,31 @@ mkdir -p ~/.config/ecc-challenges
 
 {% set setup_sections %}
 <section class="section" id="worker-keys">
-  <div class="section-head"><h2>1. Create an API key</h2><p class="muted">Use one key per machine. Revoking a key stops uploads from every run that uses it.</p></div>
+  <div class="section-head"><h2>1. Create an API key</h2><p class="muted">Use one key per machine. Revoking a key stops uploads from every run that uses it. A <strong>worker</strong> key runs workers and reads the account; only an <strong>account</strong> key can create or revoke keys, so keep account keys off worker hosts.</p></div>
     <form class="panel narrow gap-bottom" method="post" action="/keys">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="campaign" value="{{ selected_campaign }}">
       <label for="label">Name for the new key</label>
       <div class="row"><input id="label" name="label" type="text" maxlength="80" required placeholder="e.g. home RTX 4090" class="grow"><button class="button" type="submit">Create key</button></div>
+      <label for="scope">Scope</label>
+      <select id="scope" name="scope" class="fixed" aria-describedby="scope-note">
+        <option value="worker" selected>worker · run workers, upload, read the account</option>
+        <option value="account">account · also create and revoke keys (for <code>ecc keys</code>)</option>
+      </select>
+      <p id="scope-note" class="note">Workers only need a worker key. Choose account for a key you will use with the <code>ecc</code> command to manage keys.</p>
     </form>
     <div class="table-wrap" tabindex="0"><table aria-label="Your API keys and worker activity" aria-describedby="key-activity-note">
-      <thead><tr><th>Name</th><th>ID</th><th>Created</th><th>Worker</th><th title="Latest one-minute worker heartbeat">Last ping</th><th title="Latest authenticated API request, excluding heartbeats">Last used</th><th class="num">Points received</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Name</th><th>ID</th><th>Scope</th><th>Created</th><th>Worker</th><th title="Latest one-minute worker heartbeat">Last ping</th><th title="Latest authenticated API request, excluding heartbeats">Last used</th><th class="num">Points received</th><th>Actions</th></tr></thead>
       <tbody>
       {% for key in keys %}
-        <tr><td>{{ key.label }}</td><td><code>{{ key.id }}</code></td><td>{{ key.created_at.strftime('%Y-%m-%d') }}</td>
+        <tr><td>{{ key.label }}</td><td><code>{{ key.id }}</code></td><td>{% if key.scope == "account" %}<span class="tag open">account</span>{% else %}<span class="tag">worker</span>{% endif %}</td><td>{{ key.created_at.strftime('%Y-%m-%d') }}</td>
           <td>{% if key.worker_active %}<span class="tag open">Active</span>{% else %}<span class="tag">Offline</span>{% endif %}</td>
           <td>{% if key.last_ping_at %}<time datetime="{{ key.last_ping_at.isoformat() }}">{{ key.last_ping_at.strftime('%Y-%m-%d') }}<br><span class="note">{{ key.last_ping_at.strftime('%H:%M:%S') }} UTC</span></time>{% else %}<span class="muted">Never</span>{% endif %}</td>
           <td>{% if key.last_used_at %}<time datetime="{{ key.last_used_at.isoformat() }}">{{ key.last_used_at.strftime('%Y-%m-%d') }}<br><span class="note">{{ key.last_used_at.strftime('%H:%M:%S') }} UTC</span></time>{% else %}<span class="muted">Never</span>{% endif %}</td>
           <td class="num">{{ "{:,}".format(key.points_received) }}</td>
           <td class="num">{% if key.revoked_at %}<span class="tag">Revoked</span>{% else %}<form class="inline" method="post" action="/keys/{{ key.id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button danger" type="submit">Revoke</button></form>{% endif %}</td></tr>
       {% else %}
-        <tr><td colspan="8" class="muted">No keys yet. Name one above and create it; the key is shown once.</td></tr>
+        <tr><td colspan="9" class="muted">No keys yet. Name one above and create it; the key is shown once.</td></tr>
       {% endfor %}
       </tbody>
     </table></div>
@@ -149,8 +155,7 @@ mkdir -p ~/.config/ecc-challenges
   {% else %}
   {% set sh_env = "" %}{% set ps_env = "" %}
   {% endif %}
-  {% set native_off %}{% if not multicurve_enabled %}<p class="note pending">Not accepting work yet. Native workers run protocol 2 (all curves), which is not switched on (<a href="/v1/campaigns">/v1/campaigns</a>). You can install now; until it is on, only the NVIDIA Docker worker is accepted.</p>{% endif %}{% endset %}
-  {% set sigma_worker = selected_campaign == "ecc2k-130" or not multicurve_enabled %}
+  {% set native_off %}{% if not multicurve_enabled %}<p class="note pending">Not accepting work yet. The all-curve release is not switched on (<a href="/v1/campaigns">/v1/campaigns</a>). You can install and start a worker now; it waits and retries until uploads are accepted.</p>{% endif %}{% endset %}
 
   <div class="os-tabs">
     {% for id, name in [("linux", "Linux"), ("macos", "macOS"), ("windows", "Windows"), ("other", "Servers &amp; cloud")] %}
@@ -160,40 +165,30 @@ mkdir -p ~/.config/ecc-challenges
     <div class="os-panel linux">
       <h3>NVIDIA GPU, with Docker</h3>
       <p class="muted">Needs Docker and the <a href="https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html">NVIDIA Container Toolkit</a>. Save your key to <code>~/.config/ecc-challenges/api-key</code> (mode <code>0600</code>) first.</p>
-      {% if sigma_worker %}
-      <form class="gap-bottom" method="get" action="/dashboard">
-        <input type="hidden" name="campaign" value="ecc2k-130">
-        <label for="dp-weight">Distinguished-point threshold</label>
-        <div class="row"><select id="dp-weight" name="dp_weight">{% for weight in sigma_dp_weights %}<option value="{{ weight }}"{% if weight == selected_dp_weight %} selected{% endif %}>DP{{ weight }}{% if weight == recommended_dp_weight %} (recommended){% endif %}</option>{% endfor %}</select><button class="button ghost" type="submit">Update command</button></div>
-      </form>
-      <p class="muted">DP30, DP32 and DP34 are Hamming-weight thresholds for distinguished points. DP34 is recommended for new NVIDIA workers and reports points more often. All three can match compatible points from the earlier ECC2K-130 search.</p>
-      <p class="note">Use a separate state directory for each threshold. Resume an existing run with its original command and directory. The CPU and Mac workers below run protocol 2 and ignore this setting.</p>
-      {% endif %}
 <pre tabindex="0"><span class="c"># one directory per GPU; keep it between restarts</span>
 GPU_ID=0
-CAMPAIGN={{ selected_campaign|default("ecc2k-130") }}
-{% if sigma_worker %}DP_WEIGHT={{ selected_dp_weight }}
-{% endif %}WORKER="ecc-gpu-$CAMPAIGN{% if sigma_worker %}-dp$DP_WEIGHT{% endif %}-$GPU_ID"
-mkdir -p "$PWD/ecc-data-$CAMPAIGN{% if sigma_worker %}-dp$DP_WEIGHT{% endif %}-$GPU_ID"
+CAMPAIGN={{ selected_campaign }}
+WORKER="ecc-gpu-$CAMPAIGN-$GPU_ID"
+mkdir -p "$PWD/ecc-data-$CAMPAIGN-$GPU_ID"
 
 docker run -d --name "$WORKER" --stop-timeout 120 \
   --gpus all --restart unless-stopped \
   --user "$(id -u):$(id -g)" \
   -e ECC_GPU="$GPU_ID" \
   -e ECC_CAMPAIGN="$CAMPAIGN" \
-  -e ECC_PROTOCOL={{ 1 if sigma_worker else 2 }} \
-{% if sigma_worker %}  -e ECC_DP_WEIGHT="$DP_WEIGHT" \
-{% endif %}  -e ECC_API_URL=https://ecc-challenges.com \
+  -e ECC_PROTOCOL=2 \
+  -e ECC_API_URL=https://ecc-challenges.com \
   -v "$HOME/.config/ecc-challenges/api-key:/run/secrets/ecc_api_key:ro" \
-  -v "$PWD/ecc-data-$CAMPAIGN{% if sigma_worker %}-dp$DP_WEIGHT{% endif %}-$GPU_ID:/data" \
+  -v "$PWD/ecc-data-$CAMPAIGN-$GPU_ID:/data" \
   {{ worker_image }}
 
 docker logs --tail 100 -f "$WORKER"</pre>
       <ul class="plain note">
         <li>For more GPUs, start one container per card with a different <code>GPU_ID</code> and its own state directory. Never reuse or wipe a directory while its run is active.</li>
-        {% if multicurve_enabled and not sigma_worker %}<li>On an x86-64 machine without a GPU, use this same command without <code>--gpus all</code> and <code>-e ECC_GPU</code>; it runs on the CPU. <code>OMP_NUM_THREADS</code> limits the threads.</li>{% endif %}
+        <li>On an x86-64 machine without a GPU, use this same command without <code>--gpus all</code> and <code>-e ECC_GPU</code>; it runs on the CPU. <code>OMP_NUM_THREADS</code> limits the threads.</li>
       </ul>
-      {% if multicurve_enabled and cpu_worker_image %}
+      {{ native_off }}
+      {% if cpu_worker_image %}
       <h3>CPU, with Docker (x86-64 or arm64)</h3>
       <p class="muted">The smaller CPU image runs all 24 curves on either architecture, including Graviton instances. Save your key to <code>~/.config/ecc-challenges/api-key</code> first.</p>
 <pre tabindex="0">CAMPAIGN={{ selected_campaign }}

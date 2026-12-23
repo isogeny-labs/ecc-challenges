@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 import logging
@@ -28,9 +27,8 @@ from .db import Database
 from .account_api import create_router as create_account_router
 from .catalog import BY_ID, CHALLENGES, SOURCE_DATE, SOURCE_URL
 from .multicurve.instances import get_instance
-from .protocol import (CAMPAIGN, WALK_ID, DP_WEIGHT, DP_WEIGHTS, RECOMMENDED_DP_WEIGHT,
-                       RECORD_BYTES, MAX_BATCH_BYTES, MAX_CHECKPOINT_BYTES)
-from .security import new_csrf
+from .protocol import CAMPAIGN
+from .security import DEFAULT_KEY_SCOPE, KEY_SCOPES, new_csrf
 from .service import Service, Rejected
 from .settings import Settings
 from .storage import Storage
@@ -120,19 +118,6 @@ async def limited_body(request: Request, limit: int) -> bytes:
     return b"".join(parts)
 
 
-def declared_binary_length(request: Request, limit: int) -> int:
-    value = request.headers.get("content-length")
-    if value is None:
-        raise Rejected(411, "Content-Length is required for binary uploads")
-    try:
-        length = int(value)
-    except ValueError:
-        raise Rejected(400, "invalid Content-Length") from None
-    if length < 0 or length > limit:
-        raise Rejected(413, "request body too large")
-    return length
-
-
 def bearer_value(request: Request) -> str:
     value = request.headers.get("authorization", "")
     if not value.startswith("Bearer ") or len(value) > 160:
@@ -216,7 +201,6 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
     if multicurve_enabled or getattr(settings, "multicurve_canary_keys", ()):
         from .multicurve.api import create_router
         app.include_router(create_router(service, database, storage, settings))
-    checkpoint_slots = asyncio.Semaphore(1)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
@@ -226,6 +210,11 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        # The site uses no device APIs and never needs a window handle shared
+        # with another origin: say so, so a future injected script cannot either.
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
         # Google Tag Manager with GA4, plus Tag Manager preview mode, as listed in
         # Google's CSP guide (developers.google.com/tag-platform/security/guides/csp).
         response.headers["Content-Security-Policy"] = (
@@ -425,8 +414,7 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
         request.session.clear()
         return RedirectResponse("/", status_code=303)
 
-    async def dashboard_page(request: Request, account_id: int, issued: str | None,
-                             campaign: str, dp_weight: int):
+    async def dashboard_page(request: Request, account_id: int, issued: str | None, campaign: str):
         keys = await run_in_threadpool(service.account_keys, account_id)
         try:
             leaderboard_visible = await run_in_threadpool(service.leaderboard_visible, account_id)
@@ -447,7 +435,7 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
             campaign_status = None
         return TEMPLATES.TemplateResponse(request, "dashboard.html",
             {"campaign_status": campaign_status, "live_as_of": datetime.now(timezone.utc).isoformat(),
-             "live_url": f"/dashboard?campaign={campaign}&dp_weight={dp_weight}",
+             "live_url": f"/dashboard?campaign={campaign}",
              "login": request.session.get("login"), "keys": keys,
              "leaderboard_visible": leaderboard_visible,
              "csrf": request.session["csrf"], "issued": issued, "activity": activity,
@@ -455,21 +443,17 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
              "worker_image": settings.public_worker_image, "challenges": CHALLENGES,
              "cpu_worker_image": getattr(settings, "public_cpu_worker_image", ""),
              "multicurve_enabled": multicurve_enabled, "client_os": client_os(request),
-             "selected_dp_weight": dp_weight, "recommended_dp_weight": RECOMMENDED_DP_WEIGHT,
-             "sigma_dp_weights": sorted(DP_WEIGHTS, reverse=True), "selected_campaign": campaign},
+             "selected_campaign": campaign},
             headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"})
 
     @app.get("/dashboard", response_class=HTMLResponse)
-    async def dashboard(request: Request, dp_weight: int = RECOMMENDED_DP_WEIGHT):
+    async def dashboard(request: Request):
         account_id = require_session(request)
-        if dp_weight not in DP_WEIGHTS:
-            choices = ", ".join(f"DP{weight}" for weight in sorted(DP_WEIGHTS))
-            raise Rejected(400, f"that distinguished-point threshold is not offered; choose {choices}")
         if "csrf" not in request.session:
             request.session["csrf"] = new_csrf()
         requested = request.query_params.get("campaign", CAMPAIGN)
         campaign = requested if multicurve_enabled and requested in BY_ID else CAMPAIGN
-        return await dashboard_page(request, account_id, None, campaign, dp_weight)
+        return await dashboard_page(request, account_id, None, campaign)
 
     @app.get("/dashboard/workers/{protocol}/{run_id}", response_class=HTMLResponse)
     async def worker_page(request: Request, protocol: str, run_id: str):
@@ -486,10 +470,14 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
         account_id = require_session(request)
         values = await form_values(request)
         require_csrf(request, values.get("csrf"))
-        issued = await run_in_threadpool(service.create_key, account_id, values.get("label", ""))
+        scope = values.get("scope", DEFAULT_KEY_SCOPE)
+        if scope not in KEY_SCOPES:
+            raise Rejected(400, "scope must be worker or account")
+        issued = await run_in_threadpool(service.create_key, account_id, values.get("label", ""),
+                                         scope)
         campaign = values.get("campaign", CAMPAIGN)
         campaign = campaign if multicurve_enabled and campaign in BY_ID else CAMPAIGN
-        return await dashboard_page(request, account_id, issued, campaign, RECOMMENDED_DP_WEIGHT)
+        return await dashboard_page(request, account_id, issued, campaign)
 
     @app.post("/account/leaderboard")
     async def leaderboard_setting(request: Request):
@@ -516,25 +504,13 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
                 "multicurve_enabled": multicurve_enabled,
                 "campaigns": [challenge.public(multicurve_enabled) for challenge in CHALLENGES]}
 
-    @app.get("/v1/config")
-    async def config(campaign: str = CAMPAIGN):
-        challenge = BY_ID.get(campaign)
-        if challenge is None:
-            raise Rejected(404, "unknown campaign")
-        if challenge.contribution != "ecc2k130_gpu_v1":
-            raise Rejected(409, "this campaign has no compatible worker and verifier yet")
-        return {"campaign": CAMPAIGN, "walk_id": WALK_ID,
-                "dp_weight": DP_WEIGHT, "supported_dp_weights": list(DP_WEIGHTS),
-                "recommended_dp_weight": RECOMMENDED_DP_WEIGHT, "record_bytes": RECORD_BYTES,
-                "max_batch_bytes": MAX_BATCH_BYTES}
-
     @app.post("/v1/heartbeat")
     async def heartbeat(request: Request):
-        # Shared by both worker protocols; a ping never counts as point activity.
+        # A ping never counts as point activity; the run must be a protocol 2 run.
         body = await limited_body(request, 1024)
         if body:
             if request.headers.get("content-type", "").split(";")[0] != "application/json":
-                raise Rejected(413, "legacy heartbeat body is not used")
+                raise Rejected(415, "health reports are JSON")
             try:
                 report = json.loads(body)
             except (ValueError, UnicodeDecodeError):
@@ -544,60 +520,14 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
             await run_in_threadpool(service.record_heartbeat, key, report)
         return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
-    @app.post("/v1/register")
-    async def register(request: Request):
-        if await limited_body(request, 0):
-            raise Rejected(400, "registration body is not used")
-        if request.headers.get("x-campaign-id", CAMPAIGN) != CAMPAIGN:
-            raise Rejected(409, "this campaign has no compatible worker and verifier yet")
-        key = await run_in_threadpool(service.authenticate, bearer_value(request))
-        try:
-            dp_weight = int(request.headers.get("x-dp-weight", str(DP_WEIGHT)))
-        except ValueError:
-            raise Rejected(400, "invalid reporting threshold") from None
-        if request.headers.get("x-walk-id", WALK_ID) != WALK_ID:
-            raise Rejected(409, "this endpoint accepts only the legacy sigma walk")
-        result = await run_in_threadpool(service.register, key, request.headers.get("x-registration-id", ""), dp_weight)
-        return JSONResponse(result, status_code=201, headers={"Cache-Control": "no-store"})
-
-    @app.get("/v1/runs/{run_id}")
-    async def run_status(request: Request, run_id: int):
-        key = await run_in_threadpool(service.authenticate, bearer_value(request))
-        result = await run_in_threadpool(service.run_status, key, run_id)
-        return JSONResponse(result, headers={"Cache-Control": "no-store"})
-
-    @app.post("/v1/runs/{run_id}/dps")
-    async def upload_dps(request: Request, run_id: int, offset: int):
-        if request.headers.get("content-type", "").split(";")[0] != "application/octet-stream":
-            raise Rejected(415, "binary content type required")
-        length = declared_binary_length(request, MAX_BATCH_BYTES)
-        key = await run_in_threadpool(service.authenticate, bearer_value(request),
-                                      max(1, (length + 65535) // 65536))
-        data = await limited_body(request, MAX_BATCH_BYTES)
-        if len(data) != length:
-            raise Rejected(400, "body length differs from Content-Length")
-        result = await run_in_threadpool(service.upload_batch, key, run_id, offset, data)
-        return JSONResponse(result, status_code=201, headers={"Cache-Control": "no-store"})
-
-    @app.post("/v1/runs/{run_id}/checkpoint")
-    async def upload_checkpoint(request: Request, run_id: int, offset: int):
-        if request.headers.get("content-type", "").split(";")[0] != "application/octet-stream":
-            raise Rejected(415, "binary content type required")
-        length = declared_binary_length(request, MAX_CHECKPOINT_BYTES)
-        key = await run_in_threadpool(service.authenticate, bearer_value(request),
-                                      max(1, (length + 2097151) // 2097152))
-        async with checkpoint_slots:
-            data = await limited_body(request, MAX_CHECKPOINT_BYTES)
-            if len(data) != length:
-                raise Rejected(400, "body length differs from Content-Length")
-            result = await run_in_threadpool(service.upload_checkpoint, key, run_id, offset, data)
-        return JSONResponse(result, status_code=201, headers={"Cache-Control": "no-store"})
-
-    @app.get("/v1/runs/{run_id}/checkpoint")
-    async def download_checkpoint(request: Request, run_id: int):
-        key = await run_in_threadpool(service.authenticate, bearer_value(request))
-        body, offset = await run_in_threadpool(service.download_checkpoint, key, run_id)
-        return Response(body, media_type="application/octet-stream",
-                        headers={"X-DP-Cursor": str(offset), "Cache-Control": "no-store"})
+    @app.api_route("/v1/config", methods=["GET"])
+    @app.api_route("/v1/register", methods=["POST"])
+    @app.api_route("/v1/runs/{run_id}", methods=["GET"])
+    @app.api_route("/v1/runs/{run_id}/dps", methods=["POST"])
+    @app.api_route("/v1/runs/{run_id}/checkpoint", methods=["GET", "POST"])
+    async def retired_protocol_one(request: Request, run_id: str | None = None):
+        # The ECC2K-130 sigma-walk ingest (protocol 1) is retired. Legacy clients
+        # get a definite answer rather than a 404 they would retry forever.
+        raise Rejected(410, "protocol 1 is retired; run a protocol 2 worker (see /docs/worker-api)")
 
     return app

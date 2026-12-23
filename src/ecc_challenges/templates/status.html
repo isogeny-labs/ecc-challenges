@@ -97,7 +97,7 @@
 <section class="section" id="verification">
   <div class="section-head"><h2>Verification and queue health</h2><p class="muted">Individual point checks and sampled replay are different checks.</p></div>
   <div class="table-wrap" tabindex="0"><table>
-    <thead><tr><th>Challenge</th><th>Individual checks / indexed points</th><th>Protocol 1 sampled / indexed batches</th><th>Failed or quarantined batches</th><th>Oldest awaiting processing</th><th>Last successful check</th></tr></thead>
+    <thead><tr><th>Challenge</th><th>Individual checks / indexed points</th><th>Retired protocol 1: sampled / indexed batches</th><th>Failed or quarantined batches</th><th>Oldest awaiting processing</th><th>Last successful check</th></tr></thead>
     <tbody>{% for row in open_rows %}{% set check = row.verification %}
       <tr><th><a href="/challenges/{{ row.id }}">{{ row.name }}</a></th>
         <td>{{ "{:,}".format(check.individually_verified_points) if check.individually_verified_points is not none else "Unavailable" }} / {{ "{:,}".format(check.individually_indexed_points) if check.individually_indexed_points is not none else "Unavailable" }}</td>
@@ -107,7 +107,7 @@
         <td>{{ check.last_checked_at|isoago if check.last_checked_at else "No successful check recorded" }}</td>
       </tr>{% endfor %}</tbody>
   </table></div>
-  <p class="table-note">Individual checks cover protocol 2 points only. Protocol 1 sampling replays selected records; it does not verify every point or every iteration. Unresolved batches reached a replay timeout or error: they remain archived but are not indexed or queued for automatic retry and need operator review. {% if imported %}The {{ "{:,}".format(imported) }} imported points are stored separately; archive audit counts are unavailable here.{% endif %} Reserved uploads have not reached verification yet. Queue age includes checks and indexing still waiting, excludes unresolved batches, and is not a failure diagnosis.</p>
+  <p class="table-note">Every protocol 2 point is checked individually. Batches archived from the retired protocol 1 (ECC2K-130 sigma) were checked by replaying a sample, not every point or iteration. Unresolved batches reached a replay timeout or error: they remain archived but are not indexed or queued for automatic retry and need operator review. {% if imported %}The {{ "{:,}".format(imported) }} imported points are stored separately; archive audit counts are unavailable here.{% endif %} Reserved uploads have not reached verification yet. Queue age includes checks and indexing still waiting, excludes unresolved batches, and is not a failure diagnosis.</p>
 </section>
 <section class="section two" id="reading">
   <div>

@@ -19,8 +19,9 @@ that matches what you have:
 
 The live site lists the enabled curves at
 [`/v1/campaigns`](https://ecc-challenges.com/v1/campaigns). The 19 October 2026
-release enables protocol 2 for all 24 curves. Existing ECC2K-130 protocol 1
-workers can keep resuming their bound checkpoints.
+release enabled protocol 2 for all 24 curves, and protocol 2 is now the only
+worker protocol: the original ECC2K-130 protocol 1 ingest is retired (its
+routes answer 410) and its archive is read-only.
 
 ## Quickest start
 
@@ -53,7 +54,9 @@ and print the command that starts the worker again. They wrap the
 ## Before you start
 
 1. Sign in at [ecc-challenges.com](https://ecc-challenges.com) and create an
-   API key. Save it where only you can read it:
+   API key. The default scope, *worker*, is all a worker needs; it cannot
+   create or revoke keys, so a key copied from the machine does no more than
+   run workers. Save it where only you can read it:
 
    ```sh
    mkdir -p ~/.config/ecc-challenges
@@ -78,14 +81,14 @@ and print the command that starts the worker again. They wrap the
      that way.
    - To retire a generic protocol 2 worker, let it flush pending uploads, then
      run it once with `ECC_ACTION=close`. This closes the run on the server and
-     keeps the data directory as a record. Original ECC2K-130 protocol 1 workers
-     do not support that action. Pausing and resuming does not require closing.
+     keeps the data directory as a record. Pausing and resuming does not
+     require closing.
 
 ## Images
 
 | Image | For | Architectures |
 | --- | --- | --- |
-| `ecc-challenges-worker` | All 24 curves on CPU or NVIDIA GPUs (Turing through Blackwell); ECC2K-130 protocol 1 resume | amd64 |
+| `ecc-challenges-worker` | All 24 curves on CPU or NVIDIA GPUs (Turing through Blackwell) | amd64 |
 | `ecc-challenges-worker-cpu` | Smaller CPU-only build of the same generic 24-curve worker | amd64, arm64 |
 
 Images are published to ECR Public under `public.ecr.aws/o1a3z1g6/`; that is
@@ -223,8 +226,7 @@ keeping the same container and state directory. If the name already exists, run
 `docker start` instead of repeating `docker run`. These match the dashboard's
 names. CPU workers use container and directory `ecc-cpu-<challenge>`. GPU
 workers use container `ecc-gpu-<challenge>-<GPU_ID>` and directory
-`ecc-data-<challenge>-<GPU_ID>`; protocol 1 runs add `-dp<weight>` before the
-GPU ID. If you started from an earlier version of this guide, keep the
+`ecc-data-<challenge>-<GPU_ID>`. If you started from an earlier version of this guide, keep the
 `ecc-eccp-131` container and `ecc-data-eccp-131` directory it created: a new
 directory registers a new run.
 
@@ -413,7 +415,7 @@ cluster's policy on long-running jobs and outbound HTTPS first.
 | `ECC_STATE_DIR` | `/data` | Persistent state directory |
 | `ECC_API_KEY_FILE` | `/run/secrets/ecc_api_key` | Key file |
 | `ECC_API_KEY` | unset | Key as an environment variable instead of a file |
-| `ECC_PROTOCOL` | `2` for new state | `1` only for the original ECC2K-130 GPU walk |
+| `ECC_PROTOCOL` | `2` | The only accepted value; `1` (the retired ECC2K-130 sigma walk) exits with `configuration_invalid` |
 | `ECC_ACTION` | `work` | `close` retires the run in this state directory |
 | `ECC_API_URL` | `https://ecc-challenges.com` | Gateway |
 
@@ -471,38 +473,22 @@ awaiting verification and can include repeated endpoints in different batches.
 It excludes unuploaded local points and unattributed historical imports.
 Revoked keys keep their history; unused keys show "Never" and zero points.
 
-## ECC2K-130 legacy sigma thresholds
+## Retired: ECC2K-130 protocol 1
 
-To start a sigma run at distinguished point (DP) weight 34 that can match the old DP30 and DP32
-archive, use the
-combined GPU image built with threshold compatibility and a new, dedicated
-state directory. Set:
-
-```sh
-ECC_PROTOCOL=1
-ECC_CAMPAIGN=ecc2k-130
-ECC_DP_WEIGHT=34
-```
-
-Pass these as environment variables to the worker, alongside your existing API
-key and state-volume configuration. This sigma implementation requires an
-NVIDIA GPU. The gateway advertises supported weights in `/v1/config`.
-`ECC_DP_WEIGHT` accepts 30, 32 or 34. DP34 is recommended for new NVIDIA sigma
-workers and is preselected on the dashboard. Clients use the gateway's
-`recommended_dp_weight` (currently 34) unless `ECC_DP_WEIGHT` is set. The chosen
-weight becomes part of the run and checkpoint binding and cannot be changed
-when resuming. Existing sigma checkpoints keep their original threshold, and
-old checkpoints without threshold metadata remain DP32. Pending registrations
-also keep their threshold across retries. Use a separate state directory
-when starting a different threshold.
-
-These are Hamming-weight thresholds: DP34 emits more often than DP32. The
-recommendation is not a measured claim of the fastest time to a solution;
-GPU throughput, upload and index capacity, and continuation costs also matter.
-Protocol 2's `dp_bits=34` belongs to a different walk and does not query the
-legacy archive. The operator's bounded continuation jobs described in
+The original ECC2K-130 worker (the vendored sigma/Frobenius GPU walk, 32-byte
+orbit-key records, `ECC_PROTOCOL=1`, `ECC_DP_WEIGHT` 30/32/34) is retired.
+The gateway answers 410 on its routes, the worker image no longer contains
+it, and `ECC_PROTOCOL=1` exits with `configuration_invalid` before anything
+starts. A state directory holding protocol 1 files (`state.json`, `dps.bin`,
+`state.ck`, `registration.json`) makes the worker exit with `state_unusable`
+so the directory is kept as a record; start a protocol 2 worker in a new
+directory. Runs uploaded under protocol 1 keep their registered threshold in
+the archive, stay indexed and counted, and remain visible read-only on the
+dashboard. ECC2K-130 is a protocol 2 campaign like the other 23: its
+`dp_bits=34` is a hash-bit predicate on another walk and does not query the
+sigma archive. The operator's bounded continuation jobs in
 [operations](operations.md#reusing-legacy-dp30dp32-records-with-sigma-dp34-runs)
-can extend sigma DP34 trails to the old, rarer endpoints.
+still extend archived DP34 trails to the older, rarer endpoints.
 
 ## Worker health and detail pages
 

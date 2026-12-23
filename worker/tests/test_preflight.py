@@ -22,9 +22,6 @@ import preflight
 
 ROOT = Path(__file__).resolve().parents[2]
 GOOD_KEY = "ecc1_" + "a" * 24 + "_" + "b" * 43
-CONFIG_V1 = {"campaign": "ecc2k-130", "walk_id": "certicom-ecc2k130-frobenius-v1",
-             "record_bytes": 32, "dp_weight": 32, "recommended_dp_weight": 34,
-             "supported_dp_weights": [30, 32, 34]}
 
 
 class Gateway:
@@ -85,24 +82,29 @@ def _handler_for(gateway):
     return Handler
 
 
+def namespace_for(campaign):
+    from ecc_challenges.multicurve.codec import namespace
+
+    return namespace(campaign)
+
+
 def healthy_routes(**overrides):
     routes = {"/health": (200, {"ok": True}),
               "/v1/account": (200, {"account": {}, "keys": [], "runs": []}),
-              "/v1/config": (200, CONFIG_V1)}
+              "/v2/config": (200, namespace_for(entry.NEW_RUN_CAMPAIGN).public())}
     routes.update(overrides)
     return routes
 
 
 @pytest.fixture
 def worker_env(monkeypatch, tmp_path):
-    """A protocol 1 worker with a valid key and a private state directory."""
+    """A protocol 2 worker with a valid key and a private state directory."""
     for name in ("ECC_CAMPAIGN", "ECC_WALK", "ECC_DP_WEIGHT", "ECC_ACTION",
-                 "ECC_LANES", "ECC_STEPS_PER_ROUND", "ECC_API_KEY"):
+                 "ECC_LANES", "ECC_STEPS_PER_ROUND", "ECC_API_KEY", "ECC_PROTOCOL"):
         monkeypatch.delenv(name, raising=False)
     key_file = tmp_path / "key"
     key_file.write_text(GOOD_KEY)
     state = tmp_path / "state"
-    monkeypatch.setenv("ECC_PROTOCOL", "1")
     monkeypatch.setenv("ECC_API_KEY_FILE", str(key_file))
     monkeypatch.setenv("ECC_STATE_DIR", str(state))
     return state
@@ -121,46 +123,43 @@ def test_every_documented_code_is_distinct_and_named():
     assert all(0 <= code < 256 for code in codes)
 
 
-def test_a_healthy_worker_passes_and_takes_nothing(worker_env, monkeypatch, capsys):
-    with Gateway(healthy_routes()) as gateway:
+def test_a_healthy_worker_passes_and_takes_nothing(worker_env, tls_gateway, monkeypatch, capsys):
+    with tls_gateway(healthy_routes()) as gateway:
         monkeypatch.setenv("ECC_API_URL", gateway.origin)
         assert run() == preflight.EXIT_OK
         report = json.loads(capsys.readouterr().out)
         assert report["ok"] and report["registered"] is False
-        assert report["selected"]["campaign"] == "ecc2k-130"
-        assert report["protocol"] == 1
+        assert report["selected"]["campaign"] == entry.NEW_RUN_CAMPAIGN
+        assert report["protocol"] == 2
         assert all(method == "GET" for method, _ in gateway.seen)
     assert not (worker_env / "state.json").exists()
     assert not (worker_env / "registration.json").exists()
     assert not (worker_env / ".preflight-write-check").exists()
 
 
-def test_missing_key_exits_key_missing(worker_env, monkeypatch):
+def test_missing_key_exits_key_missing(worker_env, tls_gateway, monkeypatch):
     monkeypatch.setenv("ECC_API_KEY_FILE", str(worker_env.parent / "absent"))
-    with Gateway(healthy_routes()) as gateway:
+    with tls_gateway(healthy_routes()) as gateway:
         monkeypatch.setenv("ECC_API_URL", gateway.origin)
         assert run() == preflight.EXIT_KEY_MISSING
 
 
-def test_malformed_key_exits_key_malformed(worker_env, monkeypatch, tmp_path):
+def test_malformed_key_exits_key_malformed(worker_env, tls_gateway, monkeypatch, tmp_path):
     bad = tmp_path / "bad-key"
     bad.write_text("not-an-ecc-key")
     monkeypatch.setenv("ECC_API_KEY_FILE", str(bad))
-    with Gateway(healthy_routes()) as gateway:
+    with tls_gateway(healthy_routes()) as gateway:
         monkeypatch.setenv("ECC_API_URL", gateway.origin)
         assert run() == preflight.EXIT_KEY_MALFORMED
 
 
-def test_key_from_both_sources_exits_key_malformed(worker_env, monkeypatch):
+def test_key_from_both_sources_exits_key_malformed(worker_env, tls_gateway, monkeypatch):
     monkeypatch.setenv("ECC_API_KEY", GOOD_KEY)
-    with Gateway(healthy_routes()) as gateway:
+    with tls_gateway(healthy_routes()) as gateway:
         monkeypatch.setenv("ECC_API_URL", gateway.origin)
         assert run() == preflight.EXIT_KEY_MALFORMED
 
 
-def test_unset_gateway_url_exits_url_invalid(worker_env, monkeypatch):
-    monkeypatch.delenv("ECC_API_URL", raising=False)
-    assert run() == preflight.EXIT_URL_INVALID
 
 
 def test_plaintext_remote_gateway_exits_url_invalid(worker_env, monkeypatch):
@@ -168,69 +167,54 @@ def test_plaintext_remote_gateway_exits_url_invalid(worker_env, monkeypatch):
     assert run() == preflight.EXIT_URL_INVALID
 
 
-def test_redirecting_origin_exits_url_invalid(worker_env, monkeypatch):
-    with Gateway(healthy_routes(**{"/health": (302, "http://127.0.0.1:1/elsewhere")})) as gateway:
+def test_redirecting_origin_exits_url_invalid(worker_env, tls_gateway, monkeypatch):
+    with tls_gateway(healthy_routes(**{"/health": (302, "https://127.0.0.1:1/elsewhere")})) as gateway:
         monkeypatch.setenv("ECC_API_URL", gateway.origin)
         assert run() == preflight.EXIT_URL_INVALID
 
 
 def test_closed_port_exits_unreachable(worker_env, monkeypatch):
-    monkeypatch.setenv("ECC_API_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("ECC_API_URL", "https://127.0.0.1:1")
     assert run() == preflight.EXIT_UNREACHABLE
 
 
-def test_server_error_exits_gateway_error(worker_env, monkeypatch):
-    with Gateway(healthy_routes(**{"/health": (503, {"error": "down"})})) as gateway:
+def test_server_error_exits_gateway_error(worker_env, tls_gateway, monkeypatch):
+    with tls_gateway(healthy_routes(**{"/health": (503, {"error": "down"})})) as gateway:
         monkeypatch.setenv("ECC_API_URL", gateway.origin)
         assert run() == preflight.EXIT_GATEWAY_ERROR
 
 
-def test_unhealthy_body_exits_gateway_error(worker_env, monkeypatch):
-    with Gateway(healthy_routes(**{"/health": (200, {"ok": False})})) as gateway:
+def test_unhealthy_body_exits_gateway_error(worker_env, tls_gateway, monkeypatch):
+    with tls_gateway(healthy_routes(**{"/health": (200, {"ok": False})})) as gateway:
         monkeypatch.setenv("ECC_API_URL", gateway.origin)
         assert run() == preflight.EXIT_GATEWAY_ERROR
 
 
-def test_rate_limited_account_exits_rate_limited(worker_env, monkeypatch):
-    with Gateway(healthy_routes(**{"/v1/account": (429, {"error": "slow down"})})) as gateway:
+def test_rate_limited_account_exits_rate_limited(worker_env, tls_gateway, monkeypatch):
+    with tls_gateway(healthy_routes(**{"/v1/account": (429, {"error": "slow down"})})) as gateway:
         monkeypatch.setenv("ECC_API_URL", gateway.origin)
         assert run() == preflight.EXIT_RATE_LIMITED
 
 
 @pytest.mark.parametrize("status", [401, 403])
-def test_rejected_key_exits_key_rejected(worker_env, monkeypatch, status):
-    with Gateway(healthy_routes(**{"/v1/account": (status, {"error": "no"})})) as gateway:
+def test_rejected_key_exits_key_rejected(worker_env, tls_gateway, monkeypatch, status):
+    with tls_gateway(healthy_routes(**{"/v1/account": (status, {"error": "no"})})) as gateway:
         monkeypatch.setenv("ECC_API_URL", gateway.origin)
         assert run() == preflight.EXIT_KEY_REJECTED
 
 
-def test_account_endpoint_absent_still_checks_the_campaign(worker_env, monkeypatch, capsys):
+def test_account_endpoint_absent_still_checks_the_campaign(worker_env, tls_gateway, monkeypatch, capsys):
     """An older gateway has no account API; the key stays unproven, not refused."""
-    with Gateway(healthy_routes(**{"/v1/account": (404, {"error": "gone"})})) as gateway:
+    with tls_gateway(healthy_routes(**{"/v1/account": (404, {"error": "gone"})})) as gateway:
         monkeypatch.setenv("ECC_API_URL", gateway.origin)
         assert run() == preflight.EXIT_OK
         assert json.loads(capsys.readouterr().out)["account"]["checked"] is False
 
 
-def test_unserved_campaign_exits_campaign_unknown(worker_env, monkeypatch):
-    with Gateway(healthy_routes(**{"/v1/config": (404, {"error": "unknown"})})) as gateway:
-        monkeypatch.setenv("ECC_API_URL", gateway.origin)
-        assert run() == preflight.EXIT_CAMPAIGN_UNKNOWN
 
 
-def test_different_walk_exits_campaign_incompatible(worker_env, monkeypatch):
-    stale = dict(CONFIG_V1, walk_id="certicom-ecc2k130-frobenius-v2")
-    with Gateway(healthy_routes(**{"/v1/config": (200, stale)})) as gateway:
-        monkeypatch.setenv("ECC_API_URL", gateway.origin)
-        assert run() == preflight.EXIT_CAMPAIGN_INCOMPATIBLE
 
 
-def test_unsupported_threshold_exits_campaign_incompatible(worker_env, monkeypatch):
-    monkeypatch.setenv("ECC_DP_WEIGHT", "30")
-    narrowed = dict(CONFIG_V1, supported_dp_weights=[32, 34])
-    with Gateway(healthy_routes(**{"/v1/config": (200, narrowed)})) as gateway:
-        monkeypatch.setenv("ECC_API_URL", gateway.origin)
-        assert run() == preflight.EXIT_CAMPAIGN_INCOMPATIBLE
 
 
 def test_invalid_protocol_exits_usage(worker_env, monkeypatch):
@@ -238,9 +222,14 @@ def test_invalid_protocol_exits_usage(worker_env, monkeypatch):
     assert run() == preflight.EXIT_USAGE
 
 
-def test_protocol_1_with_another_campaign_exits_usage(worker_env, monkeypatch):
-    monkeypatch.setenv("ECC_CAMPAIGN", "eccp-131")
+def test_retired_protocol_1_exits_usage(worker_env, monkeypatch):
+    monkeypatch.setenv("ECC_PROTOCOL", "1")
     assert run() == preflight.EXIT_USAGE
+
+
+def test_unset_gateway_url_uses_the_public_origin(worker_env, monkeypatch):
+    monkeypatch.delenv("ECC_API_URL", raising=False)
+    assert preflight.resolve_origin(2) == preflight.DEFAULT_ORIGIN
 
 
 def test_unusable_state_directory_exits_state_unusable(worker_env, monkeypatch, tmp_path):
@@ -250,15 +239,15 @@ def test_unusable_state_directory_exits_state_unusable(worker_env, monkeypatch, 
     assert run() == preflight.EXIT_STATE_UNUSABLE
 
 
-def test_saved_threshold_conflict_exits_state_unusable(worker_env, monkeypatch):
+@pytest.mark.parametrize("name", entry.LEGACY_STATE_FILES)
+def test_retired_protocol_1_state_directory_exits_state_unusable(worker_env, monkeypatch, name):
+    """A directory of the original ECC2K-130 worker is kept, never reused."""
     worker_env.mkdir(parents=True)
-    (worker_env / "state.json").write_text(json.dumps(
+    (worker_env / name).write_text(json.dumps(
         {"protocol": "ecc-challenges-v1", "campaign": "ecc2k-130", "run_id": 7,
          "dp_weight": 34, "remote_cursor": 0, "uploaded_local": 0}))
-    monkeypatch.setenv("ECC_DP_WEIGHT", "32")
-    with Gateway(healthy_routes()) as gateway:
-        monkeypatch.setenv("ECC_API_URL", gateway.origin)
-        assert run() == preflight.EXIT_STATE_UNUSABLE
+    assert run() == preflight.EXIT_STATE_UNUSABLE
+    assert (worker_env / name).exists()
 
 
 # --- protocol 2, the path a fresh container takes -------------------------
@@ -266,7 +255,7 @@ def test_saved_threshold_conflict_exits_state_unusable(worker_env, monkeypatch):
 
 @pytest.fixture(scope="session")
 def tls_certificate(tmp_path_factory):
-    """A throwaway certificate for localhost: protocol 2 refuses plain HTTP."""
+    """A throwaway certificate for localhost: the worker refuses plain HTTP."""
     pytest.importorskip("cryptography", reason="TLS gateway tests need cryptography")
     import datetime
     import ipaddress
@@ -327,15 +316,8 @@ def generic_env(worker_env, monkeypatch):
     return worker_env
 
 
-def namespace_for(campaign):
-    from ecc_challenges.multicurve.codec import namespace
-
-    return namespace(campaign)
-
-
 def generic_routes(campaign, **overrides):
     routes = healthy_routes()
-    routes.pop("/v1/config")
     routes["/v2/config"] = (200, namespace_for(campaign).public())
     routes.update(overrides)
     return routes

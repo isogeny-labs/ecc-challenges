@@ -79,10 +79,12 @@ card with a distinct device selection, service/container name, and state path.
 Do not add a CPU worker alongside GPU workers unless that compute was requested.
 
 Resume the original state directory and its saved protocol, namespace, lane
-count, round size, and (for sigma) threshold. Never delete or share a checkpoint,
-copy it into two simultaneously running workers, or change its bindings to make
-startup succeed. `generic-state.json` is protocol 2; `state.json`/`state.ck` are
-legacy sigma state. Preserve pending registration files as well.
+count and round size. Never delete or share a checkpoint, copy it into two
+simultaneously running workers, or change its bindings to make startup
+succeed. `generic-state.json` is protocol 2; `state.json`/`state.ck` are
+retired protocol 1 state, which the worker refuses to start on: keep that
+directory as a record and start in a new one. Preserve pending registration
+files as well.
 
 ## 3. Bootstrap the selected host stack
 
@@ -124,12 +126,10 @@ Use existing Compose/systemd/launchd templates for multiple or persistent
 workers. Install only missing prerequisites needed for the chosen path. If the
 user requested a GPU, do not silently substitute CPU after a failed GPU check.
 
-New generic runs use `ECC_PROTOCOL=2`. A requested ECC2K-130 **legacy sigma**
-runner uses the combined NVIDIA image with `ECC_PROTOCOL=1`; consult the worker
-guide's sigma-threshold section and `/v1/config` for supported/recommended
-weights. Retain the saved weight for resumes. Protocol 2 on ECC2K-130 does not
-search the legacy sigma archive. CPU-only and native generic recipes do not
-provide the legacy sigma engine.
+All runs use `ECC_PROTOCOL=2`; it is the only protocol. The ECC2K-130
+legacy sigma runner (`ECC_PROTOCOL=1`) is retired: the gateway answers 410 and
+the images no longer contain it, so never offer or configure it. Protocol 2 on
+ECC2K-130 does not search the retired sigma archive.
 
 Before registering any new uploading runner, run the selected build's finite
 offline `--check` on the intended backend/device, without an API key. A successful
@@ -176,8 +176,8 @@ For a requested stop, use the supervisor's graceful stop and retain all state;
 stopping does not close the server run. For explicit permanent retirement of a
 protocol-2 runner, first stop its writer, flush pending records by resuming if
 necessary, then run the same build/key/state once with `ECC_ACTION=close`.
-That action is implemented by the generic client, not the legacy sigma client;
-do not present it as a legacy close command.
+That action applies to protocol 2 runs; runs of the retired protocol 1 are
+archive records with nothing to close.
 
 Finish with the host, installed package/runtime versions, runner names,
 campaign/protocol/backend/device/isolation runtime, pinned

@@ -1,27 +1,20 @@
 # Worker API reference
 
 Everything needed to contribute distinguished points from a worker you wrote
-yourself: the HTTP API, both wire protocols, the upload transaction, error
+yourself: the HTTP API, the wire protocol, the upload transaction, error
 semantics and a minimal example. The reference worker in this repository
 (`worker/`) is itself written against this API; nothing else is required.
 
-Base URL: `https://ecc-challenges.com`. Every endpoint below speaks JSON
-except where marked binary. `GET /v1/status` and `GET /v1/campaigns` are the
-machine-readable site data; the rest requires an API key.
+Base URL: `https://ecc-challenges.com`. Every endpoint speaks JSON. `GET
+/v1/status` and `GET /v1/campaigns` are the machine-readable site data; the
+rest requires an API key.
 
-Two protocols coexist:
-
-| | Protocol 1 | Protocol 2 |
-| --- | --- | --- |
-| Prefix | `/v1/` | `/v2/` |
-| Campaign | ECC2K-130 only (sigma/Frobenius walk) | all 24 Certicom challenges |
-| Records | 32-byte orbit keys | fixed-width affine witnesses |
-| Upload | direct binary POST | intent, S3 PUT, commit |
-| Status | frozen; legacy GPU client | current contract for new workers |
-
-New workers should use protocol 2: it is the only one extended for new curves,
-and its records carry enough information for the server to check every point
-individually before it enters collision search.
+There is one worker protocol, **protocol 2**, under the `/v2/` prefix. It
+covers all 24 Certicom challenges with fixed-width affine witness records and
+a three-step upload (intent, S3 PUT, commit), and its records carry enough
+information for the server to check every point individually before it enters
+collision search. The original ECC2K-130 sigma-walk ingest ("protocol 1",
+`/v1/register`, `/v1/runs/*`) is retired; see [Retired: protocol 1](#retired-protocol-1).
 
 ## Authentication
 
@@ -33,9 +26,25 @@ Authorization: Bearer ecc1_0123456789abcdef012345_abCd...43chars...
 
 Keys have the form `ecc1_<24 hex key id>_<43-char urlsafe secret>` and are
 shown exactly once, at creation, on the [dashboard](/dashboard) or via
-`ecc-cli keys create`. A key is bound to one GitHub account; revoking it on
+`ecc keys create`. A key is bound to one GitHub account; revoking it on
 the dashboard takes effect immediately. Requests without a valid, unrevoked
 key get `401 {"error": "invalid API key"}`.
+
+**Scopes.** Every key has a scope, chosen when it is created and shown in the
+key list on the dashboard, in `ecc keys` and in `GET /v1/account/keys`:
+
+| Scope | May |
+| --- | --- |
+| `worker` (default) | register runs, commit uploads, send heartbeats, close its runs, and read the account: `GET /v1/account`, `/v1/account/keys`, `/v1/account/runs`, `/v1/account/runs/{protocol}/{id}`, `/v1/account/leaderboard` |
+| `account` | everything a worker key may, plus `POST /v1/account/keys` (create a key, with an optional `"scope"` of `worker` or `account`; the default is `worker`) and `POST /v1/account/keys/{id}/revoke` |
+
+A worker only needs a `worker` key, and that is what the dashboard and
+`ecc keys create` issue unless asked otherwise. A worker key that calls a
+key-management endpoint gets `403 {"error": "an account-scoped key is required
+to manage keys"}`, so a key copied from a worker host cannot mint a
+replacement or revoke the account's other keys. Keys created before scopes
+existed are `account` keys. The scope does not change the rate limits or the
+upload budget below.
 
 **Rate limiting.** Each authenticated request costs one token; uploads cost
 one token per 64 KiB of body (a 1 MiB batch costs 16). Each key holds at most
@@ -60,12 +69,12 @@ All `/v1/`, `/v2/` and `/health` errors are JSON:
 
 | Code | Meaning | Correct response |
 | --- | --- | --- |
-| 400 | malformed body, bad offset, unsupported threshold | fix the client; retrying will not help |
+| 400 | malformed body, bad offset, unknown field | fix the client; retrying will not help |
 | 401 | invalid/revoked key, or run not owned by this key | stop; check the key |
-| 409 | state conflict (duplicate offset with different bytes, closed run, wrong walk) | reconcile against the server cursor |
-| 410 | upload intent expired | request a fresh intent |
-| 413 | body too large | split the batch |
-| 415 | wrong `Content-Type` | set it exactly as specified below |
+| 409 | state conflict (offset not at the cursor, closed run, wrong walk, pending upload) | reconcile against `GET /v2/runs/{run_id}` |
+| 410 | upload intent expired, or a retired protocol 1 route | request a fresh intent; a protocol 1 client must be replaced |
+| 413 | body too large | shrink the request body |
+| 415 | wrong `Content-Type` | send `application/json` |
 | 429 | rate limit | wait out `Retry-After` |
 | 503 | verification backlog full, release not enabled for this key | pause; a `Retry-After` header may be present |
 
@@ -85,81 +94,7 @@ does.
 - `GET /v1/campaigns` — the pinned challenge registry: parameters, walk
   metadata, worker image names.
 
-## Protocol 1 — ECC2K-130 sigma walk
-
-For workers of the original Certicom Frobenius walk (the vendored
-`ec2k-gpu` client). Records are 32 bytes: an 8-byte little-endian seed whose
-top 16 bits encode the run ID, followed by the 24-byte x-coordinate of an
-orbit key in the normal basis.
-
-1. **Discover the walk:**
-
-   ```
-   GET /v1/config?campaign=ecc2k-130
-   ```
-
-   Returns `walk_id`, `dp_weight` (32), `supported_dp_weights` (30/32/34),
-   `recommended_dp_weight` (34), `record_bytes` (32) and `max_batch_bytes`
-   (1 MiB).
-
-2. **Register a run.** Body must be empty. Headers:
-   `X-Registration-Id: <UUIDv4>` (generated once per run and stored; reusing
-   the same UUID with the same threshold returns the same run, which makes
-   registration crash-safe), optional `X-DP-Weight` (30/32/34, default 32),
-   and `X-Walk-Id: certicom-ecc2k130-frobenius-v1` (default; other values are
-   refused).
-
-   ```
-   POST /v1/register
-   → 201 {"run_id": 40130, "campaign": "ecc2k-130",
-          "walk_id": "certicom-ecc2k130-frobenius-v1", "dp_weight": 32}
-   ```
-
-3. **Walk and upload.** Iterate the walk (see the
-   [Pollard rho page](/pollard-rho) and the vendored client for the step
-   function). Each distinguished point becomes one 32-byte record; batches of
-   up to 32,768 records go to
-
-   ```
-   POST /v1/runs/{run_id}/dps?offset={byte_offset}
-   Content-Type: application/octet-stream
-   Content-Length: <exact length>
-
-   <raw records>
-   → 201 {"ok": true, "records": 512, "cursor": 476754400}
-   ```
-
-   `offset` must equal the run's current cursor exactly; the cursor advances
-   by the batch length. Offsets are multiples of 32. Re-uploading the exact
-   same bytes at the same offset returns `{"ok": true, "duplicate": true,
-   "cursor": ...}`; different bytes at an occupied offset return 409.
-
-   Server-side admission checks every record: the seed must belong to the
-   registered run, and x must be under 2^131 with even Hamming weight at most
-   `dp_weight`. Records failing these are rejected with 400 and the batch
-   message.
-
-4. **Cursor and checkpoints.**
-
-   ```
-   GET  /v1/runs/{run_id}
-   → {"run_id": 40130, "cursor": 476774880, "checkpoint_at": null,
-      "dp_weight": 32, "campaign": "ecc2k-130",
-      "walk_id": "certicom-ecc2k130-frobenius-v1"}
-   ```
-
-   `POST /v1/runs/{run_id}/checkpoint?offset=...` stores walk state
-   (application/octet-stream, up to 128 MiB, geometry validated against the
-   public sigma build); `GET /v1/runs/{run_id}/checkpoint` returns it with
-   the byte cursor in the `X-DP-Cursor` response header. Checkpoints let a
-   worker resume after restart; the reference client fsyncs and atomically
-   renames them every 60 seconds.
-
-5. **Heartbeat (optional).** `POST /v1/heartbeat` with an empty body (or a
-   small JSON health report) returns `204`. A ping never counts as point
-   activity.
-
-## Protocol 2 — all-curve workers
+## Protocol 2
 
 Protocol 2 covers every challenge. A run is pinned to one *namespace*: one
 campaign, one walk version, one record width. All records in a namespace have
@@ -195,8 +130,9 @@ the same fixed width, published in the namespace manifest.
    ```
 
    The body must contain exactly `campaign` and `registration_id`, optionally
-   `walk`; unknown or missing fields are refused (400). As in protocol 1, the
-   `registration_id` UUID makes registration idempotent per key. Keep the
+   `walk`; unknown or missing fields are refused (400). The `registration_id`
+   UUID makes registration idempotent per key: generate it once per run and
+   store it before the request, so a crash during registration is recoverable. Keep the
    whole registration response in your state directory: it is the run's
    identity.
 
@@ -301,6 +237,28 @@ the same fixed width, published in the namespace manifest.
    expire first. A closed run accepts nothing further — register a new run in
    a fresh state directory to continue.
 
+7. **Health report (optional).** Once a minute or so, a worker may post a
+   small JSON health report; it drives the dashboard's per-run health
+   ("Computing", "Upload trouble", "Upload backlog", "Disconnected") and
+   never counts as point activity or evidence of work.
+
+   ```
+   POST /v1/heartbeat
+   Content-Type: application/json
+
+   {"protocol": "v2", "run_id": "<run UUID>", "state": "computing",
+    "version": "my-worker 1.0", "platform": "Linux", "backend": "cuda"}
+   → 204
+   ```
+
+   `protocol` must be `"v2"` and `run_id` the run's UUID; `state` is one of
+   `starting`, `computing`, `upload_retry`, `backpressure`; the other fields
+   are optional strings of at most 80 printable characters. An empty body is
+   also accepted (204) and only marks the key as in use. Reports for a run
+   the key does not own, or a closed run, get 404; a report for the retired
+   protocol 1 gets 410. The body is limited to a few kilobytes (413 above
+   that) and must be JSON (415 otherwise).
+
 ## Minimal example
 
 A complete protocol-2 upload loop, in the style the reference worker uses
@@ -354,14 +312,6 @@ assert ack["namespace_id"] == ns and ack["batch_end_cursor"] == cursor + len(bat
 cursor = ack["cursor"]                                # persist state atomically
 ```
 
-Protocol 1 is simpler still — one POST per batch:
-
-```bash
-curl -sS -X POST "https://ecc-challenges.com/v1/runs/40130/dps?offset=$OFFSET" \
-  -H "Authorization: Bearer $KEY" -H "Content-Type: application/octet-stream" \
-  --data-binary @batch.bin
-```
-
 ## Operational notes for third-party workers
 
 - **Persist state atomically.** Write your cursor, pending records and walk
@@ -383,11 +333,35 @@ curl -sS -X POST "https://ecc-challenges.com/v1/runs/40130/dps?offset=$OFFSET" \
   records byte-for-byte; a walk that is not reproducible from its own state
   will fail audit.
 
+## Retired: protocol 1
+
+The original ECC2K-130 sigma-walk ingest (`GET /v1/config`, `POST
+/v1/register`, `POST /v1/runs/{id}/dps`, `GET /v1/runs/{id}` and the
+checkpoint routes) accepted 32-byte orbit-key records from the vendored
+`ec2k-gpu` client. It is retired: every one of those routes answers
+
+```
+HTTP 410
+{"error": "protocol 1 is retired; run a protocol 2 worker (see /docs/worker-api)"}
+```
+
+and a health report with `"protocol": "v1"` gets the same 410. Nothing is
+registered or stored. Runs and batches that were uploaded under protocol 1
+remain in the archive: they are still audited, indexed and shown read-only on
+the dashboard and in `GET /v1/account/runs`, and the ECC2K-130 status figures
+still count them. A worker whose state directory holds protocol 1 files
+(`state.json`, `dps.bin`, `state.ck`, `registration.json`) refuses to start
+so that the directory is kept as a record; start a protocol 2 run in a new
+directory. `ecc2k-130` itself remains a protocol 2 campaign.
+
 ## Stability
 
-`/v1` is frozen: it exists for the legacy ECC2K-130 client and will not gain
-fields or campaigns. `/v2` is the current contract; changes are announced in
-this repository and the walk IDs are content-addressed, so a run is always
-pinned to the exact walk it registered under. Questions: open an issue on
+`/v2` is the current and only worker contract; changes are announced in this
+repository and the walk IDs are content-addressed, so a run is always pinned
+to the exact walk it registered under. The `/v1/` prefix survives only for the
+shared JSON endpoints (`/v1/status`, `/v1/campaigns`, `/v1/heartbeat`,
+`/v1/account/*`); its retired routes will keep answering 410 rather than
+disappear, so an old client fails fast instead of retrying a 404. Questions:
+open an issue on
 [GitHub](https://github.com/isogeny-labs/ecc-challenges) or see the
 [contributing guide](/docs/contributing).

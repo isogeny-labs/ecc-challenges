@@ -13,6 +13,7 @@ from ecc_challenges.app import create_app
 from ecc_challenges.protocol import check_records
 from ecc_challenges.queues import QueueWorker
 from ecc_challenges.service import Rejected, Service
+from legacy_archive import LegacyArchive
 
 
 def account(service):
@@ -36,70 +37,15 @@ def checkpoint(run_id: int) -> bytes:
     return bytes(body)
 
 
-def test_key_registration_and_revocation(database, aws_resources, settings):
-    storage, _, _, _, _ = aws_resources
-    service = Service(database, storage, settings)
-    secret, key = account(service)
-    nonce = str(uuid.uuid4())
-    first = service.register(key, nonce)["run_id"]
-    assert service.register(key, nonce)["run_id"] == first
-    assert service.register(key, str(uuid.uuid4()))["run_id"] != first
-    assert storage.s3.get_object(Bucket=settings.bucket,
-                                 Key=f"seed-registry/curve-131/run-{first:05d}.json")
-    service.revoke_key(1234, key["id"])
-    with pytest.raises(Rejected) as error:
-        service.authenticate(secret)
-    assert error.value.status == 401
-    with pytest.raises(Rejected):
-        service.run_status(key, first)
-
-
-def test_lifetime_run_limit_preserves_finite_seed_namespace(database, aws_resources, settings):
-    storage, _, _, _, _ = aws_resources
-    service = Service(database, storage, replace(settings, max_account_runs_lifetime=2))
-    _, key = account(service)
-    first = service.register(key, str(uuid.uuid4()))["run_id"]
-    second = service.register(key, str(uuid.uuid4()))["run_id"]
-    with database.connection() as conn:
-        conn.execute("UPDATE ecc_public.runs SET suspended_at=now() WHERE run_id=%s", (first,))
-    with pytest.raises(Rejected) as error:
-        service.register(key, str(uuid.uuid4()))
-    assert error.value.status == 429
-    with database.connection() as conn:
-        assert conn.execute("SELECT count(*) AS n FROM ecc_public.runs").fetchone()["n"] == 2
-    assert second == first + 1
-
-
-def test_stale_legacy_runs_release_active_slots(database, aws_resources, settings):
-    storage, _, _, _, _ = aws_resources
-    service = Service(database, storage, settings)
-    _, key = account(service)
-    for _ in range(8):
-        service.register(key, str(uuid.uuid4()))
-    with pytest.raises(Rejected) as error:
-        service.register(key, str(uuid.uuid4()))
-    assert error.value.status == 429
-    # Legacy runs have no close endpoint: backdating last_seen_at past the
-    # 15-minute health window frees their slots for new registrations.
-    with database.connection() as conn:
-        conn.execute(
-            "UPDATE ecc_public.runs SET last_seen_at=now()-interval '1 day' WHERE account_id=%s",
-            (1234,))
-    assert service.register(key, str(uuid.uuid4()))["run_id"] > 0
-
-
 def test_upload_idempotency_quarantine_and_failed_replay(database, aws_resources, settings, tmp_path):
     storage, sqs, _, _, _ = aws_resources
     service = Service(database, storage, settings)
+    legacy = LegacyArchive(service)
     _, key = account(service)
-    run_id = service.register(key, str(uuid.uuid4()))["run_id"]
+    run_id = legacy.register(key, str(uuid.uuid4()))["run_id"]
     body = record(run_id, 0)
     assert check_records(body, run_id) == 1  # Syntactically plausible, not a real trail.
-    assert service.upload_batch(key, run_id, 0, body)["cursor"] == 32
-    assert service.upload_batch(key, run_id, 0, body)["duplicate"] is True
-    with pytest.raises(Rejected) as changed:
-        service.upload_batch(key, run_id, 0, record(run_id, 1))
-    assert changed.value.status == 409
+    assert legacy.upload_batch(key, run_id, 0, body)["cursor"] == 32
     with database.connection() as conn:
         row = conn.execute("SELECT * FROM ecc_public.batches").fetchone()
         assert conn.execute("SELECT count(*) AS n FROM public.distinguished_points").fetchone()["n"] == 0
@@ -118,10 +64,11 @@ def test_upload_idempotency_quarantine_and_failed_replay(database, aws_resources
 def test_bulk_index_public_and_legacy_collision_leads(database, aws_resources, settings):
     storage, sqs, _, _, _ = aws_resources
     service = Service(database, storage, settings)
+    legacy = LegacyArchive(service)
     _, key = account(service)
-    run_id = service.register(key, str(uuid.uuid4()))["run_id"]
+    run_id = legacy.register(key, str(uuid.uuid4()))["run_id"]
     for offset, counter in ((0, 0), (32, 1)):
-        service.upload_batch(key, run_id, offset, record(run_id, counter))
+        legacy.upload_batch(key, run_id, offset, record(run_id, counter))
     with database.connection() as conn:
         conn.execute("UPDATE ecc_public.runs SET trusted_at=now() WHERE run_id=%s", (run_id,))
         conn.execute("UPDATE ecc_public.batches SET audit_state='sampled'")
@@ -140,7 +87,7 @@ def test_bulk_index_public_and_legacy_collision_leads(database, aws_resources, s
     with database.connection() as conn:
         conn.execute("INSERT INTO public.distinguished_points VALUES (%s,%s,%s,%s)",
                      ("ecc2k-130", bytes(24), b"\x01", "legacy-worker"))
-    service.upload_batch(key, run_id, 64, record(run_id, 2))
+    legacy.upload_batch(key, run_id, 64, record(run_id, 2))
     with database.connection() as conn:
         conn.execute("UPDATE ecc_public.batches SET audit_state='sampled' WHERE byte_offset=64")
         third = conn.execute("SELECT id FROM ecc_public.batches WHERE byte_offset=64").fetchone()["id"]
@@ -153,11 +100,12 @@ def test_bulk_index_public_and_legacy_collision_leads(database, aws_resources, s
 def test_outbox_repairs_send_failure(database, aws_resources, settings):
     storage, sqs, audit, _, _ = aws_resources
     service = Service(database, storage, settings)
+    legacy = LegacyArchive(service)
     _, key = account(service)
-    run_id = service.register(key, str(uuid.uuid4()))["run_id"]
+    run_id = legacy.register(key, str(uuid.uuid4()))["run_id"]
     original = storage.send
     storage.send = lambda *_: (_ for _ in ()).throw(ConnectionError("queue down"))
-    service.upload_batch(key, run_id, 0, record(run_id, 0))
+    legacy.upload_batch(key, run_id, 0, record(run_id, 0))
     with database.connection() as conn:
         assert conn.execute("SELECT audit_enqueued_at FROM ecc_public.batches").fetchone()["audit_enqueued_at"] is None
     storage.send = original
@@ -166,30 +114,13 @@ def test_outbox_repairs_send_failure(database, aws_resources, settings):
     assert len(sqs.receive_message(QueueUrl=audit).get("Messages", [])) == 1
 
 
-def test_full_pressure_shard_rejects_before_archival(database, aws_resources, settings):
-    storage, _, _, _, _ = aws_resources
-    service = Service(database, storage, replace(settings, max_pending_batches=16))
-    _, key = account(service)
-    run_id = service.register(key, str(uuid.uuid4()))["run_id"]
-    service.upload_batch(key, run_id, 0, record(run_id, 0))
-    with pytest.raises(Rejected) as error:
-        service.upload_batch(key, run_id, 32, record(run_id, 1))
-    assert error.value.status == 503 and error.value.retry_after == 60
-    with database.connection() as conn:
-        assert conn.execute("SELECT cursor FROM ecc_public.runs WHERE run_id=%s", (run_id,)).fetchone()["cursor"] == 32
-        assert conn.execute("SELECT pending_batches FROM ecc_public.pressure_shards WHERE shard=%s",
-                            (run_id % 16,)).fetchone()["pending_batches"] == 1
-    keys = storage.s3.list_objects_v2(Bucket=settings.bucket,
-                Prefix=f"public-gateway/{settings.stream_id}/runs/{run_id:05d}/batches/")
-    assert keys["KeyCount"] == 1
-
-
 def test_later_failed_replay_quarantines_already_indexed_points(database, aws_resources, settings, tmp_path):
     storage, sqs, _, _, _ = aws_resources
     service = Service(database, storage, settings)
+    legacy = LegacyArchive(service)
     secret, key = account(service)
-    run_id = service.register(key, str(uuid.uuid4()))["run_id"]
-    service.upload_batch(key, run_id, 0, record(run_id, 0))
+    run_id = legacy.register(key, str(uuid.uuid4()))["run_id"]
+    legacy.upload_batch(key, run_id, 0, record(run_id, 0))
     with database.connection() as conn:
         conn.execute("UPDATE ecc_public.runs SET trusted_at=now() WHERE run_id=%s", (run_id,))
         conn.execute("UPDATE ecc_public.batches SET audit_state='sampled' WHERE run_id=%s", (run_id,))
@@ -199,7 +130,7 @@ def test_later_failed_replay_quarantines_already_indexed_points(database, aws_re
     verifier.chmod(0o700)
     worker = QueueWorker(database, storage, replace(settings, replay_binary=str(verifier)), sqs)
     assert worker.index_one(first) == "indexed"
-    service.upload_batch(key, run_id, 32, record(run_id, 1))
+    legacy.upload_batch(key, run_id, 32, record(run_id, 1))
     with database.connection() as conn:
         second = conn.execute("SELECT id FROM ecc_public.batches WHERE byte_offset=32").fetchone()["id"]
         conn.execute("UPDATE ecc_public.batches SET audit_indices='[0]'::jsonb WHERE id=%s", (second,))
@@ -216,10 +147,11 @@ def test_later_failed_replay_quarantines_already_indexed_points(database, aws_re
 def test_collision_lead_requires_solver_verification(database, aws_resources, settings, tmp_path):
     storage, sqs, _, _, collision_queue = aws_resources
     service = Service(database, storage, settings)
+    legacy = LegacyArchive(service)
     _, key = account(service)
-    run_id = service.register(key, str(uuid.uuid4()))["run_id"]
-    service.upload_batch(key, run_id, 0, record(run_id, 0))
-    service.upload_batch(key, run_id, 32, record(run_id, 1))
+    run_id = legacy.register(key, str(uuid.uuid4()))["run_id"]
+    legacy.upload_batch(key, run_id, 0, record(run_id, 0))
+    legacy.upload_batch(key, run_id, 32, record(run_id, 1))
     with database.connection() as conn:
         conn.execute("UPDATE ecc_public.runs SET trusted_at=now() WHERE run_id=%s", (run_id,))
         conn.execute("UPDATE ecc_public.batches SET audit_state='sampled' WHERE run_id=%s", (run_id,))
@@ -248,45 +180,34 @@ def test_collision_lead_requires_solver_verification(database, aws_resources, se
     assert b'"verified": false' in receipt
 
 
-def test_checkpoint_uses_same_daily_byte_quota(database, aws_resources, settings):
-    storage, _, _, _, _ = aws_resources
-    service = Service(database, storage, replace(settings,
-                      max_key_bytes_per_day=len(checkpoint(50000)) + 20))
-    _, key = account(service)
-    run_id = service.register(key, str(uuid.uuid4()))["run_id"]
-    service.upload_batch(key, run_id, 0, record(run_id, 0))
-    with pytest.raises(Rejected) as error:
-        service.upload_checkpoint(key, run_id, 32, checkpoint(run_id))
-    assert error.value.status == 429
-    with database.connection() as conn:
-        assert conn.execute("SELECT checkpoint_key FROM ecc_public.runs").fetchone()["checkpoint_key"] is None
-
-
-def test_http_worker_protocol(database, aws_resources, settings):
+def test_retired_protocol_one_routes_answer_410(database, aws_resources, settings):
     storage, _, _, _, _ = aws_resources
     service = Service(database, storage, settings)
+    legacy = LegacyArchive(service)
     secret, _ = account(service)
     app = create_app(settings, db=database, storage=storage)
+    headers = {"Authorization": f"Bearer {secret}", "X-Registration-Id": str(uuid.uuid4())}
     with TestClient(app, base_url="https://ecc-challenges.com") as client:
-        assert client.get("/v1/config").json()["dp_weight"] == 32
-        nonce = str(uuid.uuid4())
-        headers = {"Authorization": f"Bearer {secret}", "X-Registration-Id": nonce}
-        response = client.post("/v1/register", headers=headers)
-        assert response.status_code == 201
-        run_id = response.json()["run_id"]
-        assert client.post("/v1/register", headers=headers).json()["run_id"] == run_id
-        denied = client.post(f"/v1/runs/{run_id}/dps?offset=0", content=record(run_id, 7),
-                             headers={"Content-Type": "application/octet-stream"})
-        assert denied.status_code == 401
-        upload = client.post(f"/v1/runs/{run_id}/dps?offset=0", content=record(run_id, 7),
-                             headers={"Authorization": f"Bearer {secret}",
-                                      "Content-Type": "application/octet-stream"})
-        assert upload.status_code == 201 and upload.json()["cursor"] == 32
-        assert client.get(f"/v1/runs/{run_id}", headers=headers).json()["cursor"] == 32
-        oversized = client.post(f"/v1/runs/{run_id}/dps?offset=32", content=b"x" * (1024 * 1024 + 1),
-                                headers={"Authorization": f"Bearer {secret}",
-                                         "Content-Type": "application/octet-stream"})
-        assert oversized.status_code == 413
+        retired = [client.get("/v1/config"),
+                   client.post("/v1/register", headers=headers),
+                   client.get("/v1/runs/50000", headers=headers),
+                   client.post("/v1/runs/50000/dps?offset=0", content=record(50000, 7),
+                               headers={**headers, "Content-Type": "application/octet-stream"}),
+                   client.get("/v1/runs/50000/checkpoint", headers=headers),
+                   client.post("/v1/runs/50000/checkpoint?offset=0", content=b"x",
+                               headers={**headers, "Content-Type": "application/octet-stream"})]
+        for response in retired:
+            assert response.status_code == 410
+            assert "protocol 1 is retired" in response.json()["error"]
+        # Nothing was registered or stored for the retired protocol.
+        with database.connection() as conn:
+            assert conn.execute("SELECT count(*) AS n FROM ecc_public.runs").fetchone()["n"] == 0
+        # A protocol 1 health report is refused the same way; protocol 2 reports still work.
+        heartbeat = client.post("/v1/heartbeat", headers={"Authorization": f"Bearer {secret}"},
+                                json={"protocol": "v1", "run_id": "50000", "state": "computing"})
+        assert heartbeat.status_code == 410
+        assert client.get("/v1/status").status_code == 200
+        assert client.get("/v1/campaigns").status_code == 200
 
 
 def test_footer_credits_isogeny_labs_with_served_logos(database, aws_resources, settings):
@@ -307,10 +228,11 @@ def test_footer_credits_isogeny_labs_with_served_logos(database, aws_resources, 
 def test_terminal_audit_preserves_evidence_and_releases_admission(database, aws_resources, settings, tmp_path):
     storage, sqs, _, _, _ = aws_resources
     service = Service(database, storage, replace(settings, max_pending_batches=16))
+    legacy = LegacyArchive(service)
     _, key = account(service)
-    run_id = service.register(key, str(uuid.uuid4()))['run_id']
+    run_id = legacy.register(key, str(uuid.uuid4()))['run_id']
     body = record(run_id, 0)
-    service.upload_batch(key, run_id, 0, body)
+    legacy.upload_batch(key, run_id, 0, body)
     verifier = tmp_path / 'unavailable-replay'
     verifier.write_text('#!/bin/sh\nexit 3\n')
     verifier.chmod(0o700)
@@ -319,7 +241,7 @@ def test_terminal_audit_preserves_evidence_and_releases_admission(database, aws_
         batch = conn.execute('SELECT * FROM ecc_public.batches').fetchone()
     assert worker.audit_one(batch['id']) == 'unverified'
     with pytest.raises(Rejected):
-        service.upload_batch(key, run_id, 32, record(run_id, 1))
+        legacy.upload_batch(key, run_id, 32, record(run_id, 1))
     worker.repair_outbox()
     assert worker.release_unverified_pressure() == 0
     assert worker.index_one(batch['id']) == 'not_ready'
@@ -332,7 +254,7 @@ def test_terminal_audit_preserves_evidence_and_releases_admission(database, aws_
         assert conn.execute('SELECT outcome FROM ecc_public.audit_events').fetchone()['outcome'] == 'error'
         assert conn.execute('SELECT trusted_at FROM ecc_public.runs').fetchone()['trusted_at'] is None
         assert conn.execute('SELECT pending_batches,pending_bytes FROM ecc_public.pressure_shards WHERE shard=%s', (run_id % 16,)).fetchone() == {'pending_batches': 0, 'pending_bytes': 0}
-    assert service.upload_batch(key, run_id, 32, record(run_id, 1))['cursor'] == 64
+    assert legacy.upload_batch(key, run_id, 32, record(run_id, 1))['cursor'] == 64
     assert worker.release_unverified_pressure() == 0
 
     # A later successful operator retry must not release the same capacity twice.
@@ -348,12 +270,13 @@ def test_terminal_audit_preserves_evidence_and_releases_admission(database, aws_
 def test_dispatch_keeps_sampling_and_first_run_gate(database, aws_resources, settings, monkeypatch):
     storage, sqs, _, _, _ = aws_resources
     service = Service(database, storage, settings)
+    legacy = LegacyArchive(service)
     _, key = account(service)
-    trusted_run = service.register(key, str(uuid.uuid4()))['run_id']
-    untrusted_run = service.register(key, str(uuid.uuid4()))['run_id']
+    trusted_run = legacy.register(key, str(uuid.uuid4()))['run_id']
+    untrusted_run = legacy.register(key, str(uuid.uuid4()))['run_id']
     for offset in (0, 32, 64):
-        service.upload_batch(key, trusted_run, offset, record(trusted_run, offset))
-    service.upload_batch(key, untrusted_run, 0, record(untrusted_run, 0))
+        legacy.upload_batch(key, trusted_run, offset, record(trusted_run, offset))
+    legacy.upload_batch(key, untrusted_run, 0, record(untrusted_run, 0))
     with database.connection() as conn:
         conn.execute('UPDATE ecc_public.runs SET trusted_at=now() WHERE run_id=%s', (trusted_run,))
         conn.execute("UPDATE ecc_public.batches SET audit_indices='[0]'::jsonb WHERE run_id=%s AND byte_offset=64", (trusted_run,))
@@ -376,9 +299,10 @@ def test_slow_index_does_not_block_upload_or_publish_suspended_run(database, aws
     from threading import Event
     storage, sqs, _, _, _ = aws_resources
     service = Service(database, storage, settings)
+    legacy = LegacyArchive(service)
     _, key = account(service)
-    run = service.register(key, str(uuid.uuid4()))['run_id']
-    service.upload_batch(key, run, 0, record(run, 0))
+    run = legacy.register(key, str(uuid.uuid4()))['run_id']
+    legacy.upload_batch(key, run, 0, record(run, 0))
     with database.connection() as conn:
         conn.execute('UPDATE ecc_public.runs SET trusted_at=now() WHERE run_id=%s', (run,))
         batch = conn.execute("UPDATE ecc_public.batches SET audit_state='not_selected' RETURNING id").fetchone()['id']
@@ -402,7 +326,7 @@ def test_slow_index_does_not_block_upload_or_publish_suspended_run(database, aws
         indexed = pool.submit(worker.index_one, batch)
         assert reached.wait(5)
         try:
-            uploaded = pool.submit(service.upload_batch, key, run, 32, record(run, 1))
+            uploaded = pool.submit(legacy.upload_batch, key, run, 32, record(run, 1))
             assert uploaded.result(timeout=3)['cursor'] == 64
             if suspend:
                 with database.connection() as conn:
@@ -419,9 +343,10 @@ def test_index_retries_without_waiting_for_busy_run_lock(database, aws_resources
     from concurrent.futures import ThreadPoolExecutor
     storage, sqs, _, _, _ = aws_resources
     service = Service(database, storage, settings)
+    legacy = LegacyArchive(service)
     _, key = account(service)
-    run = service.register(key, str(uuid.uuid4()))['run_id']
-    service.upload_batch(key, run, 0, record(run, 0))
+    run = legacy.register(key, str(uuid.uuid4()))['run_id']
+    legacy.upload_batch(key, run, 0, record(run, 0))
     with database.connection() as conn:
         conn.execute('UPDATE ecc_public.runs SET trusted_at=now() WHERE run_id=%s', (run,))
         batch = conn.execute("UPDATE ecc_public.batches SET audit_state='not_selected' RETURNING id").fetchone()['id']
@@ -446,10 +371,11 @@ def test_suspension_and_terminal_reconcile_release_each_receipt_once(database, a
     from threading import Event
     storage, sqs, _, _, _ = aws_resources
     service = Service(database, storage, settings)
+    legacy = LegacyArchive(service)
     _, key = account(service)
-    run = service.register(key, str(uuid.uuid4()))['run_id']
+    run = legacy.register(key, str(uuid.uuid4()))['run_id']
     for offset in (0, 32):
-        service.upload_batch(key, run, offset, record(run, offset))
+        legacy.upload_batch(key, run, offset, record(run, offset))
     with database.connection() as conn:
         batches = conn.execute("UPDATE ecc_public.batches SET audit_state='unverified' RETURNING id").fetchall()
     reached, resume = Event(), Event()

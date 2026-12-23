@@ -16,7 +16,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
   && rm -rf /var/lib/apt/lists/* \
   && useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin ecc \
   && mkdir /data && chown 10001:10001 /data
-COPY worker/client.py worker/preflight.py worker/protocol.py /opt/ecc2k130/
+COPY worker/client.py worker/preflight.py /opt/ecc2k130/
 COPY worker/generic/ /opt/ecc2k130/generic/
 COPY src/ecc_challenges/__init__.py /opt/ecc2k130/ecc_challenges/__init__.py
 COPY src/ecc_challenges/multicurve/ /opt/ecc2k130/ecc_challenges/multicurve/

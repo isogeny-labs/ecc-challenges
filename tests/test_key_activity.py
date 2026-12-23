@@ -10,6 +10,7 @@ from itsdangerous import TimestampSigner
 from ecc_challenges.app import create_app
 from ecc_challenges.service import Service
 from test_multicurve import admit, dp, platform
+from legacy_archive import LegacyArchive
 from test_pipeline import checkpoint, record
 
 
@@ -22,7 +23,7 @@ def another_key(service, account_id, label):
 
 def test_key_activity_across_protocols_is_private_and_idempotent(platform):
     generic, key, run, ns, archive, *_ = platform
-    legacy = generic.legacy
+    legacy = LegacyArchive(generic.legacy)
     owner = key["account_id"]
     intent, _ = admit(platform, [dp(ns, trail=i) for i in (1, 2, 3)])
     assert generic.commit(key, run["run_id"], intent["batch_id"])["duplicate"]
@@ -33,12 +34,12 @@ def test_key_activity_across_protocols_is_private_and_idempotent(platform):
         assert legacy.upload_batch(key, run_id, 0, body)["duplicate"]
         legacy.upload_checkpoint(key, run_id, len(body), checkpoint(run_id))
 
-    second = legacy.authenticate(another_key(legacy, owner, "second worker"))
+    second = generic.legacy.authenticate(another_key(generic.legacy, owner, "second worker"))
     second_run = legacy.register(second, str(uuid4()))["run_id"]
     legacy.upload_batch(second, second_run, 0, record(second_run, 1))
-    another_key(legacy, owner, "never used")
-    legacy.upsert_account(999, "other-account")
-    foreign = legacy.authenticate(legacy.create_key(999, "private-foreign-label"))
+    another_key(generic.legacy, owner, "never used")
+    generic.legacy.upsert_account(999, "other-account")
+    foreign = generic.legacy.authenticate(generic.legacy.create_key(999, "private-foreign-label"))
     foreign_run = legacy.register(foreign, str(uuid4()))["run_id"]
     legacy.upload_batch(foreign, foreign_run, 0, record(foreign_run, 1))
 
@@ -49,7 +50,7 @@ def test_key_activity_across_protocols_is_private_and_idempotent(platform):
         conn.execute("UPDATE ecc_public.runs SET last_seen_at=%s WHERE key_id=%s", (ping - timedelta(hours=1), key["id"]))
         conn.execute("UPDATE ecc_public.dp_runs SET last_seen_at=%s WHERE key_id=%s", (ping, key["id"]))
         conn.execute("UPDATE ecc_public.api_keys SET last_used_at=%s,last_ping_at=%s WHERE id=%s", (used, ping, key["id"]))
-    rows = {row["label"]: row for row in legacy.account_keys(owner)}
+    rows = {row["label"]: row for row in generic.legacy.account_keys(owner)}
     assert set(rows) == {"correctness", "second worker", "never used"}
     mixed = rows["correctness"]
     assert mixed["points_received"] == 8
@@ -59,13 +60,13 @@ def test_key_activity_across_protocols_is_private_and_idempotent(platform):
     assert rows["never used"]["points_received"] == 0
     assert rows["never used"]["last_ping_at"] is rows["never used"]["last_used_at"] is None
     assert all("digest" not in row for row in rows.values())
-    assert legacy.account_keys(1000) == []
-    assert [row["label"] for row in legacy.account_keys(999)] == ["private-foreign-label"]
+    assert generic.legacy.account_keys(1000) == []
+    assert [row["label"] for row in generic.legacy.account_keys(999)] == ["private-foreign-label"]
 
     # Retiring/revoking a run or key retains its contribution history.
     generic.close_run(key, run["run_id"])
-    legacy.revoke_key(owner, key["id"])
-    revoked = next(row for row in legacy.account_keys(owner) if row["id"] == key["id"])
+    generic.legacy.revoke_key(owner, key["id"])
+    revoked = next(row for row in generic.legacy.account_keys(owner) if row["id"] == key["id"])
     assert revoked["revoked_at"] is not None and revoked["points_received"] == 8
     assert revoked["last_ping_at"] == ping and revoked["last_used_at"] == used
 
@@ -87,7 +88,7 @@ def test_heartbeat_without_points_and_offline_expiry(database, aws_resources, se
     with TestClient(app, base_url=settings.public_origin) as client:
         assert client.post("/v1/heartbeat").status_code == 401
         headers = {"Authorization": "Bearer " + secret}
-        assert client.post("/v1/heartbeat", headers=headers, content=b"unexpected").status_code == 413
+        assert client.post("/v1/heartbeat", headers=headers, content=b"unexpected").status_code == 415
         assert activity()["last_ping_at"] is None
         response = client.post("/v1/heartbeat", headers=headers)
         assert response.status_code == 204 and response.content == b""
@@ -99,7 +100,7 @@ def test_heartbeat_without_points_and_offline_expiry(database, aws_resources, se
         assert '>Active</span>' in client.get("/dashboard").text
         # Fresh point/checkpoint activity alone must never imply a live worker.
         key = service.authenticate(secret)
-        service.register(key, str(uuid4()))
+        LegacyArchive(service).register(key, str(uuid4()))
         with database.connection() as conn:
             conn.execute("UPDATE ecc_public.api_keys SET last_ping_at=now()-interval '181 seconds'")
         assert not activity()["worker_active"]
@@ -138,7 +139,7 @@ def test_private_dashboard_renders_activity_and_new_key_empty_state(database, aw
     service.upsert_account(1234, "test")
     secret = service.create_key(1234, "home GPU")
     key = service.authenticate(secret)
-    run = service.register(key, str(uuid4()))["run_id"]
+    run = LegacyArchive(service).register(key, str(uuid4()))["run_id"]
     with database.connection() as conn:
         conn.execute("UPDATE ecc_public.runs SET total_bytes=%s,last_seen_at=%s WHERE run_id=%s",
                      (12345 * 32, datetime(2026, 10, 19, 13, 14, 15, tzinfo=timezone.utc), run))
@@ -161,3 +162,18 @@ def test_private_dashboard_renders_activity_and_new_key_empty_state(database, aw
         assert 'new unused key' in issued.text and issued.text.count('>Never</span>') == 2
         assert '<td class="num">0</td>' in issued.text
         assert "12,345" in issued.text
+        # The form defaults to a worker key; the list shows each key's scope.
+        assert 'name="scope"' in issued.text and issued.text.count('<span class="tag">worker</span>') == 2
+        assert '<span class="tag open">account</span>' not in issued.text
+        with database.connection() as conn:
+            conn.execute("UPDATE ecc_public.api_keys SET created_at=now()-interval '2 minutes'")
+        issued = client.post("/keys", data={"csrf": "test-csrf", "label": "terminal key",
+                                            "scope": "account"})
+        assert issued.status_code == 200
+        assert issued.text.count('<span class="tag open">account</span>') == 1
+        assert service.authenticate(issued.text.split('<div class="code secret">')[1]
+                                    .split("</div>")[0])["scope"] == "account"
+        with database.connection() as conn:
+            conn.execute("UPDATE ecc_public.api_keys SET created_at=now()-interval '2 minutes'")
+        assert client.post("/keys", data={"csrf": "test-csrf", "label": "bad scope",
+                                          "scope": "root"}).status_code == 400
