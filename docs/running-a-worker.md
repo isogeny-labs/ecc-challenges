@@ -45,7 +45,24 @@ On Windows, in PowerShell (it installs to `%LOCALAPPDATA%\ecc-challenges`):
 irm https://ecc-challenges.com/install.ps1 | iex
 ```
 
-Both read `ECC_CAMPAIGN` (default `eccp-131`) from the environment, for
+Once installed, the worker is a command. `ecc-worker run` starts it, and a
+native install needs nothing else: the state directory defaults to
+`~/ecc-data/<challenge>` and the key to `~/.config/ecc-challenges/api-key`.
+
+```sh
+~/.local/ecc-challenges/bin/ecc-worker run --campaign eccp-131
+~/.local/ecc-challenges/bin/ecc-worker --help
+```
+
+The commands are `run`, `check` (test the engine against every curve) and
+`preflight` (report whether this worker could start). Every setting has an
+option, listed by `--help`: `--campaign`, `--state-dir`, `--key-file`,
+`--api-url`, `--backend` and `--lanes`. Each one sets the matching variable in
+[Settings](#settings), and the option wins when both are given, so the
+container recipes that pass variables are unaffected. Running the worker with
+no arguments still starts it, which is what the images' entry point does.
+
+Both installers read `ECC_CAMPAIGN` (default `eccp-131`) from the environment, for
 example `curl -fsSL https://ecc-challenges.com/install.sh | ECC_CAMPAIGN=ecc2-131 sh`,
 and print the command that starts the worker again. They also read
 `ECC_API_KEY`: when it is set the installer validates the key, saves it to the
@@ -305,7 +322,7 @@ template. Each instance (`gpu0`, `gpu1`, `cpu`, …) reads
 `/var/lib/ecc-challenges/<instance>`. The key stays root-only; systemd passes
 the service a private copy. Without root, use
 `deploy/native/install.sh --prefix ~/.local/ecc-challenges --no-systemd` and run
-`~/.local/ecc-challenges/bin/ecc-worker` yourself.
+`~/.local/ecc-challenges/bin/ecc-worker run` yourself.
 
 ## macOS
 
@@ -321,9 +338,7 @@ them or set `PYTHON` to the interpreter you want.
 ```sh
 git clone https://github.com/isogeny-labs/ecc-challenges && cd ecc-challenges
 deploy/native/install.sh --prefix "$HOME/.local/ecc-challenges"
-ECC_CAMPAIGN=eccp-131 ECC_STATE_DIR="$HOME/ecc-data/eccp-131" \
-  ECC_API_KEY_FILE="$HOME/.config/ecc-challenges/api-key" \
-  "$HOME/.local/ecc-challenges/bin/ecc-worker"
+"$HOME/.local/ecc-challenges/bin/ecc-worker" run --campaign eccp-131
 ```
 
 To choose an interpreter explicitly, including one that Homebrew installed but
@@ -418,7 +433,8 @@ cluster's policy on long-running jobs and outbound HTTPS first.
 | `OMP_NUM_THREADS` | all available cores | CPU engine threads (also honored by builds without OpenMP) |
 | `ECC_LANES` | GPU (CUDA, Metal) 64, CPU 4 × threads; ECC2-131 and ECCp-131 (walk 4): GPU 4096, CPU 32 × threads | Parallel walks. Fixed for a run once it starts |
 | `ECC_STEPS_PER_ROUND` | 256; ECC2-131 and ECCp-131 (walk 4): 4096 | Steps between checkpoints. Fixed for a run once it starts |
-| `ECC_STATE_DIR` | `/data` | Persistent state directory |
+| `ECC_STATE_DIR` | `/data` | Persistent state directory (`--state-dir`) |
+| `ECC_STATE_ROOT` | unset; the native installers set it to `~/ecc-data` | Parent for per-challenge state directories, used only when `ECC_STATE_DIR` is unset |
 | `ECC_API_KEY_FILE` | `/run/secrets/ecc_api_key` | Key file |
 | `ECC_API_KEY` | unset | Key as an environment variable instead of a file |
 | `ECC_PROTOCOL` | `2` | The only accepted value; `1` (the retired ECC2K-130 sigma walk) exits with `configuration_invalid` |

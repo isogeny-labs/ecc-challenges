@@ -121,10 +121,14 @@ cp -R "$repo/src/ecc_challenges/multicurve" "$prefix/lib/ecc_challenges/multicur
 find "$prefix/lib" -name __pycache__ -prune -exec rm -rf {} +
 cat > "$prefix/bin/ecc-worker" <<WRAPPER
 #!/bin/sh
-# Settings come from the environment; see docs/running-a-worker.md.
+# A native install needs no settings: 'ecc-worker run' keeps each challenge's
+# run under ~/ecc-data and reads the key saved by the installer. Options and
+# environment variables override these; see docs/running-a-worker.md.
 export ECC_GENERIC_ENGINE="\${ECC_GENERIC_ENGINE:-$prefix/bin/generic-engine}"
 export ECC_PROTOCOL="\${ECC_PROTOCOL:-2}"
 export ECC_API_URL="\${ECC_API_URL:-https://ecc-challenges.com}"
+export ECC_STATE_ROOT="\${ECC_STATE_ROOT:-\$HOME/ecc-data}"
+export ECC_API_KEY_FILE="\${ECC_API_KEY_FILE:-\$HOME/.config/ecc-challenges/api-key}"
 exec "$python" -B "$prefix/lib/client.py" "\$@"
 WRAPPER
 chmod 0755 "$prefix/bin/ecc-worker"

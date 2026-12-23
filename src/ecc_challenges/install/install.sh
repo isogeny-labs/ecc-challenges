@@ -117,7 +117,20 @@ else
 fi
 
 mkdir -p "$state"
-run="ECC_CAMPAIGN=$campaign ECC_STATE_DIR=\"$state\" ECC_API_KEY_FILE=\"$keyfile\" \"$prefix/bin/ecc-worker\""
+# The worker is built from $ref, which may predate the 'run' command, so ask
+# the binary that was just built which form it takes rather than assuming.
+if "$prefix/bin/ecc-worker" run --help >/dev/null 2>&1; then
+  cli=options
+else
+  cli=environment
+fi
+if [ "$cli" = options ]; then
+  run="\"$prefix/bin/ecc-worker\" run --campaign $campaign"
+  # The wrapper already defaults to this directory; name it only when it differs.
+  [ "$state" = "$HOME/ecc-data/$campaign" ] || run="$run --state-dir \"$state\""
+else
+  run="ECC_CAMPAIGN=$campaign ECC_STATE_DIR=\"$state\" ECC_API_KEY_FILE=\"$keyfile\" \"$prefix/bin/ecc-worker\""
+fi
 cat <<NEXT
 
 Installed. Start a worker any time with:
@@ -125,6 +138,12 @@ Installed. Start a worker any time with:
 Stop it with Ctrl-C: it finishes its round, uploads and saves. Keep
 $state; the run resumes from it.
 NEXT
+if [ "$cli" = options ]; then
+  cat <<NEXT
+"$prefix/bin/ecc-worker" --help lists every option. With $prefix/bin on your
+PATH that is: ecc-worker run --campaign $campaign
+NEXT
+fi
 
 if ! curl -fsS "$api/v1/campaigns" 2>/dev/null | tr -d ' \n' | grep -q '"multicurve_enabled":true'; then
   cat <<NOTE
@@ -142,4 +161,7 @@ IFS= read -r answer </dev/tty || answer=n
 case "$answer" in [nN]*) exit 0 ;; esac
 trap - EXIT INT TERM
 rm -rf "$work"
+if [ "$cli" = options ]; then
+  exec "$prefix/bin/ecc-worker" run --campaign "$campaign" --state-dir "$state" </dev/tty
+fi
 ECC_CAMPAIGN=$campaign ECC_STATE_DIR=$state ECC_API_KEY_FILE=$keyfile exec "$prefix/bin/ecc-worker" </dev/tty
