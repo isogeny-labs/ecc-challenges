@@ -87,10 +87,19 @@ does.
 
 ## Public endpoints (no key)
 
-- `GET /health` — liveness probe; `{"status": "ok"}` when healthy.
+- `GET /health` — database probe; `{"ok": true}` when this task can query the
+  database, and `503` with `{"ok": false}` within a few seconds when it cannot.
+  A 503 here means the dependency is unreachable, not that the task is wedged:
+  the task keeps serving every page and endpoint that needs no query.
 - `GET /v1/status` — the site's status snapshot: per-campaign points,
   estimated work as powers of two, runs, queue depth. Cached for about a
-  minute; suitable for dashboards.
+  minute; suitable for dashboards. Every snapshot carries `stale` and
+  `stale_seconds`. While the database is unreachable the last snapshot that
+  was read keeps being served with `stale: true` and the age of that reading
+  in seconds; `as_of` stays the time the figures were read, never the time
+  they were served. A dashboard that must not show stored figures should
+  treat `stale: true` as no data. With no recent snapshot to serve, this
+  endpoint answers `503`.
 - `GET /v1/campaigns` — the pinned challenge registry: parameters, walk
   metadata, worker image names.
 

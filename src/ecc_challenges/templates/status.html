@@ -10,6 +10,7 @@
 {% set live_as_of = snapshot.as_of if snapshot else none %}
 {% include "_live.html" %}
 <div id="status-live" data-live-region data-live-as-of="{{ live_as_of or '' }}">
+{% if snapshot and snapshot.stale %}<div class="panel alert gap-bottom" role="status"><p>These are stored figures from {{ snapshot.as_of[:19].replace("T", " ") }} UTC, not live counts: the site cannot read its database right now, so nothing below is updating. Archived points and published results are unaffected.</p></div>{% endif %}
 
 
 {% set v2 = snapshot and snapshot.compute_ready > 1 %}
@@ -59,7 +60,8 @@
 <section class="section" id="challenges">
   <div class="section-head"><h2 id="catalogue-title">By challenge</h2><p class="muted">Expected operations are Certicom's 2009 figures, shown as powers of two. Hover for the published value.</p></div>
   {{ names.key() }}
-  {% if not snapshot %}<div class="panel alert gap-bottom"><p>Live counts are unavailable right now. The challenge list below is still accurate.</p></div>{% endif %}
+  {% if not snapshot %}<div class="panel alert gap-bottom"><p>Live counts are unavailable right now. The challenge list below is still accurate.</p></div>
+  {% elif snapshot.stale %}<div class="panel alert gap-bottom"><p>The counts in this table are the last stored reading, not live figures.</p></div>{% endif %}
   <div class="table-wrap" role="region" aria-labelledby="catalogue-title" tabindex="0"><table class="challenge-status">
     <thead><tr><th>Challenge</th><th class="num">Bits</th><th class="num">Expected ops</th><th>Status</th><th>Progress</th><th class="num">Points/h</th><th class="num">Runs</th><th class="num">Active 24 h</th><th class="num">Points</th>{% if v2 %}<th class="num">Individually checked points</th>{% endif %}<th class="num">Queued</th></tr></thead>
     {% set rows = snapshot.campaigns if snapshot else challenges %}

@@ -198,6 +198,8 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
                        session_cookie="ecc_session", https_only=True, same_site="lax", max_age=86400)
     app.state.service = service
     app.state.oauth = oauth
+    app.state.status_reader = status_reader
+    app.state.leaderboard_reader = leaderboard_reader
     if multicurve_enabled or getattr(settings, "multicurve_canary_keys", ()):
         from .multicurve.api import create_router
         app.include_router(create_router(service, database, storage, settings))
@@ -256,7 +258,17 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
             with database.connection() as conn:
                 conn.execute("SELECT 1")
             return {"ok": True}
-        return await run_in_threadpool(check)
+        try:
+            return await run_in_threadpool(check)
+        except Exception as exc:
+            # A task that cannot reach the database is unhealthy, not broken:
+            # report it as 503 as soon as the pool gives up, so a probe can
+            # tell a dependency outage from a wedged task and so an operator
+            # reading this endpoint is not left waiting on a 500.
+            LOG.warning("health check failed: %s", type(exc).__name__)
+            return JSONResponse({"ok": False, "detail": "database is unavailable"},
+                                status_code=503,
+                                headers={"Cache-Control": "no-store", "Retry-After": "15"})
 
     @app.get("/robots.txt", response_class=PlainTextResponse)
     async def robots():
@@ -366,7 +378,10 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
         except Exception:
             LOG.exception("public status snapshot failed")
             raise Rejected(503, "status snapshot is temporarily unavailable", 60) from None
-        return JSONResponse(snapshot, headers={"Cache-Control": "public, max-age=30"})
+        # A stale snapshot carries its own age; cache it briefly so a client
+        # sees the live figures soon after the database comes back.
+        age = "10" if snapshot.get("stale") else "30"
+        return JSONResponse(snapshot, headers={"Cache-Control": f"public, max-age={age}"})
 
     @app.get("/auth/github")
     async def auth_start(request: Request):

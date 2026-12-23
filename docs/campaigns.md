@@ -12,7 +12,13 @@ and does not assert that a challenge is unsolved today.
 The public [status page](https://ecc-challenges.com/status) and
 `GET /v1/status` are served by this application. The database query reads the
 bounded run table and 16 pressure shards, and is cached for 60 seconds per web
-task. Runs, queue depth and `total_archived_points` cover this isolated public
+task. One web task refreshes that cache at a time, and a read that fails is not
+retried for 5 seconds, so an unreachable database costs one attempt per window
+rather than one per request. The last snapshot that was read keeps being served
+for up to 24 hours, marked `stale` with the age of the reading: the status page
+says the figures are stored rather than live, and `/v1/status` sets `stale` and
+`stale_seconds`. When nothing recent is stored the pages drop to the published
+catalog and `/v1/status` answers 503. Runs, queue depth and `total_archived_points` cover this isolated public
 gateway only. Points imported from the earlier account (338,034,791 distinct
 DP32 points on 17 October 2026) are reported beside them as `total_historical_points`
 and the ECC2K-130 row's `historical_points`, read from the
