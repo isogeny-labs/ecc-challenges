@@ -96,8 +96,10 @@ $env:ECC_CAMPAIGN = 'eccp-131'
 irm https://ecc-challenges.com/install.ps1 | iex
 ```
 
-Finish the prerequisite setup above before running these installers. Set
-`ECC_START=no` to install without starting a worker. In an unattended agent
+The dashboard also shows, once, when a key is created, the same commands with
+`ECC_API_KEY=<key>` filled in; the user may paste and run that command
+themselves. Finish the prerequisite setup above before running these
+installers. Set `ECC_START=no` to install without starting a worker. In an unattended agent
 session, run the printed start command after the user has saved the key. The
 absence of an interactive terminal is not permission to ask for the key in
 chat.

@@ -414,7 +414,8 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
         request.session.clear()
         return RedirectResponse("/", status_code=303)
 
-    async def dashboard_page(request: Request, account_id: int, issued: str | None, campaign: str):
+    async def dashboard_page(request: Request, account_id: int, issued: str | None, campaign: str,
+                             issued_scope: str = DEFAULT_KEY_SCOPE):
         keys = await run_in_threadpool(service.account_keys, account_id)
         try:
             leaderboard_visible = await run_in_threadpool(service.leaderboard_visible, account_id)
@@ -439,6 +440,7 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
              "login": request.session.get("login"), "keys": keys,
              "leaderboard_visible": leaderboard_visible,
              "csrf": request.session["csrf"], "issued": issued, "activity": activity,
+             "issued_scope": issued_scope,
              "names": {challenge.id: challenge.public()["name"] for challenge in CHALLENGES},
              "worker_image": settings.public_worker_image, "challenges": CHALLENGES,
              "cpu_worker_image": getattr(settings, "public_cpu_worker_image", ""),
@@ -477,7 +479,7 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
                                          scope)
         campaign = values.get("campaign", CAMPAIGN)
         campaign = campaign if multicurve_enabled and campaign in BY_ID else CAMPAIGN
-        return await dashboard_page(request, account_id, issued, campaign)
+        return await dashboard_page(request, account_id, issued, campaign, scope)
 
     @app.post("/account/leaderboard")
     async def leaderboard_setting(request: Request):
