@@ -23,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from .db import Database
+from .db import UNAVAILABLE, Database
 from .account_api import create_router as create_account_router
 from .catalog import BY_ID, CHALLENGES, SOURCE_DATE, SOURCE_URL
 from .multicurve.instances import get_instance
@@ -238,6 +238,21 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
         if request.url.path.startswith(("/v1/", "/v2/")) or request.url.path == "/health":
             return JSONResponse({"error": str(exc)}, status_code=exc.status, headers=headers)
         return error_page(request, exc.status, str(exc), headers)
+
+    async def database_unavailable(request: Request, exc: Exception):
+        """Answer a database outage as 503, the way every other dependency fault is.
+
+        Without this an upload, a heartbeat or a dashboard reaches the client
+        as a 500 with a traceback in the log: a server fault, when the server
+        is fine and its database is not. A 503 with Retry-After says which it
+        is. The reference worker backs off on any 5xx, so this does not change
+        what it does; it changes what an operator and any other client see.
+        """
+        LOG.warning("database unavailable on %s: %s", request.url.path, type(exc).__name__)
+        return await rejected(request, Rejected(503, "the database is unavailable; retry shortly", 15))
+
+    for failure in UNAVAILABLE:
+        app.add_exception_handler(failure, database_unavailable)
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, exc: StarletteHTTPException):

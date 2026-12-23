@@ -12,11 +12,14 @@ the site did get keeps being served and is labelled as stored, not live.
 from __future__ import annotations
 
 from contextlib import contextmanager
+import json
 import socket
 import time
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 import pytest
+from psycopg_pool import PoolTimeout
 
 from ecc_challenges.app import create_app
 from ecc_challenges.cache import LastGood, Unavailable
@@ -203,3 +206,108 @@ def test_a_stale_leaderboard_says_so_rather_than_passing_as_current(database, aw
         page = client.get("/leaderboard")
     assert page.status_code == 200
     assert "a stored reading, not live" in page.text
+
+
+# --- writer paths -----------------------------------------------------------
+#
+# A worker uploading points, a heartbeat and the queue workers all reach the
+# same pool. Bounding their waits is only half the job: an outage must also
+# reach the client as a dependency fault it should retry, and must not cost a
+# queue worker its backlog or its process.
+
+
+class OfflinePool:
+    """A database whose pool gives up the way psycopg_pool does."""
+
+    @contextmanager
+    def connection(self, timeout=None):
+        raise PoolTimeout("couldn't get a connection after 5.00 sec")
+        yield  # pragma: no cover
+
+
+def test_a_heartbeat_gets_503_with_retry_after_rather_than_500(aws_resources, settings):
+    """A 500 says the server is broken; the server is fine and its database is not."""
+    app = create_app(settings, db=OfflinePool(), storage=aws_resources[0])
+    key = "ecc1_" + "a" * 24 + "_" + "b" * 43
+    with TestClient(app, base_url="https://ecc-challenges.com") as client:
+        response = client.post("/v1/heartbeat", headers={"Authorization": f"Bearer {key}"})
+    assert response.status_code == 503
+    assert response.json() == {"error": "the database is unavailable; retry shortly"}
+    assert response.headers["retry-after"] == "15"
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_an_outage_does_not_spend_the_whole_queue(settings, aws_resources, monkeypatch):
+    """Every message taken while the database is away is invisible for hours.
+
+    The consume loop must pause on that failure instead of pulling the next
+    message, which it would also fail and also push past its visibility
+    timeout.
+    """
+    from ecc_challenges import queues
+
+    storage, sqs, audit_url, _, _ = aws_resources
+    sqs.send_message(QueueUrl=audit_url, MessageBody=json.dumps({"batch_id": 7}))
+
+    slept = []
+    monkeypatch.setattr(queues.time, "sleep", lambda seconds: slept.append(seconds))
+
+    worker = queues.QueueWorker(OfflinePool(), storage, settings, sqs)
+    taken = []
+
+    def audit_one(item_id):
+        taken.append(item_id)
+        if len(taken) > 1:                      # the pause is what we are testing
+            raise AssertionError("took a second message during the outage")
+        with worker.db.connection():            # fails the way the real path does
+            pass
+
+    monkeypatch.setattr(worker, "audit_one", audit_one)
+
+    receives = {"n": 0}
+    real_receive = sqs.receive_message
+
+    def receive_message(**kwargs):
+        receives["n"] += 1
+        if receives["n"] > 2:
+            raise KeyboardInterrupt("stop the loop")
+        return real_receive(**kwargs)
+
+    monkeypatch.setattr(sqs, "receive_message", receive_message)
+
+    with pytest.raises(KeyboardInterrupt):
+        worker.poll("audit")
+
+    assert taken == [7], "the message was attempted"
+    assert queues.UNAVAILABLE_PAUSE_SECONDS in slept, f"no pause after the outage: {slept}"
+    # The message was not acknowledged, so the work returns when the queue
+    # makes it visible again; nothing is lost to the outage.
+    in_flight = sqs.get_queue_attributes(
+        QueueUrl=audit_url, AttributeNames=["ApproximateNumberOfMessagesNotVisible"])
+    assert in_flight["Attributes"]["ApproximateNumberOfMessagesNotVisible"] == "1"
+
+
+def test_reconcile_pauses_instead_of_exiting_when_the_database_is_away():
+    """Exiting restarts the process into the same outage and loses the backoff."""
+    from ecc_challenges import queues
+
+    class Offline:
+        multicurve = None
+
+        def repair_outbox(self):
+            raise PoolTimeout("couldn't get a connection after 30.00 sec")
+
+    state = {"merge_at": 0.0}
+    assert queues.reconcile_pass(Offline(), None, settings_stub(), state) == 0
+
+    class Working:
+        multicurve = None
+
+        def repair_outbox(self):
+            return 3
+
+    assert queues.reconcile_pass(Working(), None, settings_stub(), state) == 3
+
+
+def settings_stub():
+    return SimpleNamespace(point_index_merge_seconds=3600)

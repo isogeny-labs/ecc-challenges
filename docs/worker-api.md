@@ -85,6 +85,11 @@ verification suspends the run and revokes its key (see
 therefore verify their own points before uploading, as the reference worker
 does.
 
+Any endpoint answers `503` with a `Retry-After` header when the gateway cannot
+reach its database, and the body names the fault rather than a key or a batch.
+It is a dependency outage, not a rejection of the request: retry it. The
+reference worker already backs off on any 5xx and keeps its local state.
+
 ## Public endpoints (no key)
 
 - `GET /health` — database probe; `{"ok": true}` when this task can query the

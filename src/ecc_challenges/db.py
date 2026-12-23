@@ -12,10 +12,22 @@ from __future__ import annotations
 from contextlib import contextmanager
 import logging
 
+from psycopg import OperationalError
 from psycopg.rows import dict_row
-from psycopg_pool import ConnectionPool
+from psycopg_pool import ConnectionPool, PoolClosed, PoolTimeout
 
 LOG = logging.getLogger(__name__)
+
+# What "the database is not answering" looks like from a caller: no connection
+# arrived inside the wait, the pool is not open, or the connection failed or
+# was lost. Callers map these to a retry rather than to a fault of their own:
+# the web tier answers 503 with Retry-After, the queue workers pause.
+UNAVAILABLE = (PoolTimeout, PoolClosed, OperationalError)
+
+
+def unavailable(exc: BaseException) -> bool:
+    """Whether this exception means the database could not be reached."""
+    return isinstance(exc, UNAVAILABLE)
 
 # libpq gives up on a connect attempt after this long. A host that drops
 # packets rather than refusing them otherwise hangs for minutes, and the pool
