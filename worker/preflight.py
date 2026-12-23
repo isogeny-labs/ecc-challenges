@@ -290,7 +290,7 @@ def check_campaign_v2(origin: str, root: Path, campaign: str, key: str) -> dict:
     if not pinned:
         query_walk = f"&walk={walk}" if explicit_walk else ""
         try:
-            remote = fetch(origin, f"/v2/config?campaign={ns.campaign}{query_walk}")
+            remote = fetch(origin, f"/v2/config?campaign={ns.campaign}{query_walk}", key)
         except HTTPError as exc:
             if exc.code in (400, 404):
                 raise CampaignMismatch(f"gateway does not serve campaign {ns.campaign}",
