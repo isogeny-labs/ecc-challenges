@@ -27,6 +27,7 @@
   <meta property="og:title" content="{{ self.title() }}">
   <meta property="og:description" content="{{ page_description|trim }}">
   <meta property="og:url" content="https://ecc-challenges.com{{ request.url.path }}">
+  <link rel="canonical" href="https://ecc-challenges.com{{ request.url.path }}">
   <meta name="twitter:card" content="summary">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23006c61'/%3E%3Cpath d='M24 5c-3 4-7 6-9 9s-2 6 0 7 7 2 9 6' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round'/%3E%3Ccircle cx='9' cy='16' r='2.6' fill='%23fff'/%3E%3C/svg%3E">
   <style>
@@ -211,6 +212,12 @@
 
     /* tables */
     .table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+    /* A wide data table is not prose: it may use the room the text column
+       gives up for readability, so every column is on screen rather than
+       behind a sideways scroll. */
+    @media (min-width:1150px){
+      .table-wrap.wide{width:min(1400px,100vw - 48px);margin-inline:calc((100% - min(1400px,100vw - 48px))/2)}
+    }
     table{width:100%;border-collapse:collapse;font-size:.93rem}
     th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);white-space:nowrap}
     th{font-weight:600;font-size:.76rem;color:var(--muted);letter-spacing:.04em;background:var(--sunk)}
@@ -237,6 +244,31 @@
     .challenge-status tr.size-row th{font:600 .74rem/1.4 var(--sans);color:var(--muted);background:transparent;padding-top:14px;padding-bottom:4px;border-bottom:0}
     .challenge-status tr.size-row th small{font-family:var(--mono);font-size:.72rem;color:var(--faint)}
     .curve-kind{display:block;font:400 .74rem/1.35 var(--sans);color:var(--muted);margin-top:2px;letter-spacing:0}
+    /* No phone fits eleven columns: 352px of usable width holds three. A
+       status table therefore shows as much as the screen has room for, in
+       three steps, and the note above it says where the rest is. The cells
+       are hidden, not dropped, so this stays one table and one markup. */
+    .digest thead th{white-space:normal}
+    /* Column priorities, widest first: .col-l needs the full-width layout,
+       .col-m a laptop, .col-s anything but a phone. */
+    @media (max-width:1299px){.digest .col-l{display:none}}
+    @media (max-width:899px){.digest .col-m{display:none}}
+    @media (max-width:860px){
+      /* The name and the bar are what a tablet can give back: the challenge
+         name wraps instead of holding one line, and the progress bar leaves
+         the percentage it annotates. */
+      .digest td:first-child,.digest th:first-child{white-space:normal}
+      .digest .bar.mini{display:none}
+      .digest .work .pct{min-width:0}
+      .digest .work-detail{display:none}
+    }
+    @media (max-width:700px){
+      .digest .col-s{display:none}
+      .digest td,.digest th{padding-inline:8px}
+    }
+    @media (max-width:360px){.digest td,.digest th{padding-inline:6px}}
+    .digest-note{display:none}
+    @media (max-width:1299px){.digest-note{display:block}}
     .names-key{max-width:52em;margin:0 0 18px}
     .challenge-status tr.solved td{color:var(--muted)}
     .challenge-status tr.solved .name{font-weight:500}
