@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 import logging
 import json
+from html import escape
 from pathlib import Path
 import secrets
 from urllib.parse import parse_qs
@@ -23,7 +24,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from .db import Database
+from .cache import Unavailable
+from .db import UNAVAILABLE, Database
 from .account_api import create_router as create_account_router
 from .catalog import BY_ID, CHALLENGES, SOURCE_DATE, SOURCE_URL
 from .multicurve.instances import get_instance
@@ -35,7 +37,7 @@ from .storage import Storage
 from .status import StatusReader
 from .results import PUBLISHED_RESULTS, SOLVED_DATES, create_results_router
 from .leaderboard import LeaderboardReader
-from .pages import create_pages_router
+from .pages import DOCUMENTS, create_pages_router
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 TEMPLATES.env.globals["level_labels"] = {"exercise": "Exercise", "level_i": "Level I", "level_ii": "Level II"}
@@ -198,6 +200,8 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
                        session_cookie="ecc_session", https_only=True, same_site="lax", max_age=86400)
     app.state.service = service
     app.state.oauth = oauth
+    app.state.status_reader = status_reader
+    app.state.leaderboard_reader = leaderboard_reader
     if multicurve_enabled or getattr(settings, "multicurve_canary_keys", ()):
         from .multicurve.api import create_router
         app.include_router(create_router(service, database, storage, settings))
@@ -237,6 +241,21 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
             return JSONResponse({"error": str(exc)}, status_code=exc.status, headers=headers)
         return error_page(request, exc.status, str(exc), headers)
 
+    async def database_unavailable(request: Request, exc: Exception):
+        """Answer a database outage as 503, the way every other dependency fault is.
+
+        Without this an upload, a heartbeat or a dashboard reaches the client
+        as a 500 with a traceback in the log: a server fault, when the server
+        is fine and its database is not. A 503 with Retry-After says which it
+        is. The reference worker backs off on any 5xx, so this does not change
+        what it does; it changes what an operator and any other client see.
+        """
+        LOG.warning("database unavailable on %s: %s", request.url.path, type(exc).__name__)
+        return await rejected(request, Rejected(503, "the database is unavailable; retry shortly", 15))
+
+    for failure in UNAVAILABLE:
+        app.add_exception_handler(failure, database_unavailable)
+
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, exc: StarletteHTTPException):
         if request.url.path.startswith(("/v1/", "/v2/")) or request.url.path == "/health":
@@ -250,17 +269,64 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
                                            "title": ERROR_TITLES.get(status)},
                                           status_code=status, headers=headers)
 
+    def origin() -> str:
+        return settings.public_origin.rstrip("/")
+
+    async def snapshot_or_none(reader, what: str):
+        """The reader's figures, or None when the database cannot give them.
+
+        A database outage is expected and already reported by the reader; a
+        traceback per page view would bury the one line that says so. Anything
+        else is a fault of ours and keeps its traceback.
+        """
+        try:
+            return await run_in_threadpool(reader.read)
+        except Unavailable:
+            LOG.warning("%s unavailable; serving the page without it", what)
+        except Exception:
+            LOG.exception("%s failed", what)
+        return None
+
     @app.get("/health")
     async def health():
         def check():
             with database.connection() as conn:
                 conn.execute("SELECT 1")
             return {"ok": True}
-        return await run_in_threadpool(check)
+        try:
+            return await run_in_threadpool(check)
+        except Exception as exc:
+            # A task that cannot reach the database is unhealthy, not broken:
+            # report it as 503 as soon as the pool gives up, so a probe can
+            # tell a dependency outage from a wedged task and so an operator
+            # reading this endpoint is not left waiting on a 500.
+            LOG.warning("health check failed: %s", type(exc).__name__)
+            return JSONResponse({"ok": False, "detail": "database is unavailable"},
+                                status_code=503,
+                                headers={"Cache-Control": "no-store", "Retry-After": "15"})
 
     @app.get("/robots.txt", response_class=PlainTextResponse)
     async def robots():
-        return PlainTextResponse(ROBOTS, headers={"Cache-Control": "public, max-age=86400"})
+        return PlainTextResponse(ROBOTS + f"Sitemap: {origin()}/sitemap.xml\n",
+                                 headers={"Cache-Control": "public, max-age=86400"})
+
+    @app.get("/sitemap.xml")
+    async def sitemap():
+        """Every public page, so a crawler finds the challenges and the docs.
+
+        The list is the catalog and the documentation bundle, not a crawl:
+        a page that exists here exists because something in the application
+        serves it. Private paths stay out, as they do in robots.txt.
+        """
+        paths = ["/", "/status", "/leaderboard", "/pollard-rho", "/help", "/docs"]
+        paths += [f"/docs/{slug}" for slug in sorted(DOCUMENTS)]
+        paths += [f"/{'results' if item.solved_in_2009 else 'challenges'}/{item.id}"
+                  for item in CHALLENGES]
+        urls = "".join(f"<url><loc>{escape(origin() + path)}</loc></url>" for path in paths)
+        return Response('<?xml version="1.0" encoding="UTF-8"?>'
+                        f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>',
+                        media_type="application/xml",
+                        headers={"Cache-Control": "public, max-age=86400"})
 
     @app.get("/assets/live.js")
     async def live_script():
@@ -287,11 +353,7 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
 
     @app.get("/", response_class=HTMLResponse)
     async def home(request: Request):
-        try:
-            snapshot = await run_in_threadpool(status_reader.read)
-        except Exception:
-            LOG.exception("public status snapshot failed")
-            snapshot = None
+        snapshot = await snapshot_or_none(status_reader, "public status snapshot")
         return TEMPLATES.TemplateResponse(request, "home.html", {"signed_in": bool(request.session.get("github_id")),
                                           "challenges": CHALLENGES, "catalog_source": SOURCE_URL,
                                           "catalog_date": SOURCE_DATE, "snapshot": snapshot,
@@ -300,11 +362,7 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
 
     @app.get("/status", response_class=HTMLResponse)
     async def status_page(request: Request):
-        try:
-            snapshot = await run_in_threadpool(status_reader.read)
-        except Exception:
-            LOG.exception("public status snapshot failed")
-            snapshot = None
+        snapshot = await snapshot_or_none(status_reader, "public status snapshot")
         return TEMPLATES.TemplateResponse(request, "status.html",
                                           {"snapshot": snapshot, "challenges": CHALLENGES,
                                            "catalog_source": SOURCE_URL},
@@ -312,11 +370,7 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
 
     @app.get("/leaderboard", response_class=HTMLResponse)
     async def leaderboard_page(request: Request):
-        try:
-            board = await run_in_threadpool(leaderboard_reader.read)
-        except Exception:
-            LOG.exception("leaderboard failed")
-            board = None
+        board = await snapshot_or_none(leaderboard_reader, "leaderboard")
         open_challenges = [c for c in CHALLENGES if not c.solved_in_2009]
         return TEMPLATES.TemplateResponse(request, "leaderboard.html",
                                           {"board": board,
@@ -328,11 +382,7 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
 
     @app.get("/pollard-rho", response_class=HTMLResponse)
     async def rho_page(request: Request):
-        try:
-            snapshot = await run_in_threadpool(status_reader.read)
-        except Exception:
-            LOG.exception("public status snapshot failed for the rho page")
-            snapshot = None
+        snapshot = await snapshot_or_none(status_reader, "public status snapshot")
         return TEMPLATES.TemplateResponse(request, "rho.html",
                                           {"snapshot": snapshot, "catalog_source": SOURCE_URL},
                                           headers={"Cache-Control": "private, max-age=300"})
@@ -342,11 +392,7 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
         challenge = BY_ID.get(campaign_id.lower())
         if challenge is None:
             raise StarletteHTTPException(404, "Challenge not found")
-        try:
-            snapshot = await run_in_threadpool(status_reader.read)
-        except Exception:
-            LOG.exception("public status snapshot failed for challenge page")
-            snapshot = None
+        snapshot = await snapshot_or_none(status_reader, "public status snapshot")
         row = (next((item for item in snapshot["campaigns"] if item["id"] == challenge.id), None)
                if snapshot else None)
         return TEMPLATES.TemplateResponse(request, "challenge.html", {
@@ -366,7 +412,10 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
         except Exception:
             LOG.exception("public status snapshot failed")
             raise Rejected(503, "status snapshot is temporarily unavailable", 60) from None
-        return JSONResponse(snapshot, headers={"Cache-Control": "public, max-age=30"})
+        # A stale snapshot carries its own age; cache it briefly so a client
+        # sees the live figures soon after the database comes back.
+        age = "10" if snapshot.get("stale") else "30"
+        return JSONResponse(snapshot, headers={"Cache-Control": f"public, max-age={age}"})
 
     @app.get("/auth/github")
     async def auth_start(request: Request):

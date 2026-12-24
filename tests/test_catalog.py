@@ -301,7 +301,11 @@ def test_status_reader_caches_database_snapshot():
 
     db = CountingDB()
     reader = StatusReader(db)
-    assert reader.read() is reader.read()
+    # Each read returns its own copy, carrying that copy's freshness, so a
+    # cached snapshot is never mutated by the reader that serves it.
+    first, second = reader.read(), reader.read()
+    assert first == second and first is not second
+    assert first["stale"] is False and first["stale_seconds"] == 0
     assert db.calls == 1
 
 

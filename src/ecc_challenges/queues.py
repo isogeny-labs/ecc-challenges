@@ -13,7 +13,13 @@ import time
 
 from psycopg.errors import LockNotAvailable
 
+from .db import unavailable
 from .protocol import CAMPAIGN, DP_WEIGHT, check_records
+
+# How long a worker waits before taking more work after the database refused
+# it. Short enough to follow a brief outage back up, long enough that the loop
+# is not spending messages or connection attempts while it lasts.
+UNAVAILABLE_PAUSE_SECONDS = 30
 
 
 def _seed_bytes(seed: int) -> bytes:
@@ -560,6 +566,43 @@ class QueueWorker:
                 except Exception as exc:
                     # SQS redelivery is safe: all progress and evidence are idempotent.
                     print(json.dumps({"kind": kind, "item_id": item_id, "error": type(exc).__name__}), flush=True)
+                    if unavailable(exc):
+                        # Each message this loop takes while the database is
+                        # away is one it cannot see again until its visibility
+                        # timeout expires, hours later. Pause rather than spend
+                        # the whole backlog on an outage that may be brief.
+                        time.sleep(UNAVAILABLE_PAUSE_SECONDS)
+
+
+def reconcile_pass(worker, merger, settings, state: dict) -> int:
+    """One repair sweep, plus a point-index merge when its interval is due.
+
+    Returns the number of items repaired, which paces the caller's sleep, and
+    never raises: repair work is idempotent and this loop is the only thing
+    that resumes it, so an unreachable database has to be a pause rather than
+    an exit. Exiting would restart the process into the same outage and lose
+    the backoff with it.
+    """
+    try:
+        n = worker.repair_outbox()
+        if getattr(worker, "multicurve", None):
+            n += worker.multicurve.repair()
+    except Exception as exc:
+        print(json.dumps({"kind": "reconcile", "error": type(exc).__name__}), flush=True)
+        return 0
+    if merger is not None and time.monotonic() >= state["merge_at"]:
+        state["merge_at"] = time.monotonic() + settings.point_index_merge_seconds
+        try:
+            for result in merger.merge_all():
+                print(json.dumps({"kind": "point-index-merge",
+                                  "namespace_id": result["namespace_id"],
+                                  "generation": result["generation"],
+                                  "entries": result["entries"],
+                                  "matches": result["matches"]}), flush=True)
+        except Exception as exc:
+            # The next interval retries; merges are idempotent.
+            print(json.dumps({"kind": "point-index-merge", "error": type(exc).__name__}), flush=True)
+    return n
 
 
 def main() -> None:
@@ -577,7 +620,12 @@ def main() -> None:
     parser.add_argument("--timeout-seconds", type=int, default=900)
     args = parser.parse_args()
     settings = Settings.from_env(web=False)
-    db = Database(settings.database_url, max_size=2, statement_timeout_ms=600000)
+    # A batch worker is not latency-sensitive and its wait is its own choice:
+    # failing fast here would push a message it could have handled a few
+    # seconds later behind the queue's visibility timeout. The web tier's
+    # shorter default is tuned for pages, not for this.
+    db = Database(settings.database_url, max_size=2, statement_timeout_ms=600000,
+                  pool_timeout_s=30.0)
     db.open()
     s3 = boto3.client("s3", region_name=settings.region, config=Config(signature_version="s3v4"))
     sqs = boto3.client("sqs", region_name=settings.region)
@@ -619,23 +667,9 @@ def main() -> None:
                                   "generation": result["generation"], "entries": result["entries"],
                                   "matches": result["matches"]}), flush=True)
         elif args.mode == "reconcile":
-            merge_at = 0.0
+            state = {"merge_at": 0.0}
             while True:
-                n = worker.repair_outbox()
-                if getattr(worker, "multicurve", None):
-                    n += worker.multicurve.repair()
-                if merger is not None and time.monotonic() >= merge_at:
-                    merge_at = time.monotonic() + settings.point_index_merge_seconds
-                    try:
-                        for result in merger.merge_all():
-                            print(json.dumps({"kind": "point-index-merge",
-                                              "namespace_id": result["namespace_id"],
-                                              "generation": result["generation"],
-                                              "entries": result["entries"],
-                                              "matches": result["matches"]}), flush=True)
-                    except Exception as exc:
-                        # The next interval retries; merges are idempotent.
-                        print(json.dumps({"kind": "point-index-merge", "error": type(exc).__name__}), flush=True)
+                n = reconcile_pass(worker, merger, settings, state)
                 time.sleep(1 if n else 30)
         else:
             worker.poll(args.mode)

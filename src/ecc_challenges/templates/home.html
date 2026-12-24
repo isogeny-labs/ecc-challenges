@@ -83,8 +83,8 @@
 <section class="section" id="campaigns">
   <div class="section-head"><h2 id="catalogue-title">The 24 challenges</h2><p class="muted">Names, sizes and expected work are from <a href="{{ catalog_source }}">Certicom's {{ catalog_date|longdate }} document</a>. Work so far is estimated from stored points.</p></div>
   {{ names.key() }}
-  <div class="table-wrap" role="region" aria-labelledby="catalogue-title" tabindex="0"><table class="challenge-status">
-    <thead><tr><th>Challenge</th><th class="num">Bits</th><th>Level</th><th class="num">Expected ops</th><th class="num">Work so far</th><th>Status</th></tr></thead>
+  <div class="table-wrap" role="region" aria-labelledby="catalogue-title" tabindex="0"><table class="challenge-status digest">
+    <thead><tr><th>Challenge</th><th class="num col-m">Bits</th><th class="col-m">Level</th><th class="num col-m">Expected ops</th><th class="num">Work so far</th><th>Status</th></tr></thead>
     {% for solved, group in challenges|sort(attribute="family_order")|sort(attribute="field_bits")|groupby("solved_in_2009") %}
     <tbody class="{{ 'solved' if solved else 'open' }}">
     <tr><th scope="rowgroup" colspan="6">{% if solved %}Solved<small>{{ group|length }} challenges, closed between 1997 and 2004</small>{% else %}Unsolved<small>{{ group|length }} challenges, smallest first</small>{% endif %}</th></tr>
@@ -96,9 +96,9 @@
       {% set state = "solved" if solved else "open" if is_open else "not-started" %}
       <tr class="{{ state }}">
         <td><a class="name" href="/{{ 'results' if solved else 'challenges' }}/{{ challenge.id }}">{{ challenge.public().name }}</a>{{ names.kind(challenge) }}</td>
-        <td class="num">{{ challenge.field_bits }}</td>
-        <td>{{ level_labels[challenge.level] }}</td>
-        <td class="num">{{ work.expected(challenge) }}</td>
+        <td class="num col-m">{{ challenge.field_bits }}</td>
+        <td class="col-m">{{ level_labels[challenge.level] }}</td>
+        <td class="num col-m">{{ work.expected(challenge) }}</td>
         <td class="num">{% if solved %}{{ work.solved(challenge) }}{% else %}{{ work.done(row) }}{% endif %}</td>
         <td>{% if solved %}{{ work.solved_status(challenge, challenge.public().name) }}{% elif is_open %}<a class="tag open" href="/challenges/{{ challenge.id }}">Accepting work</a>{% else %}<a class="tag" href="/challenges/{{ challenge.id }}">{{ "Not open yet" if snapshot else "Status unavailable" }}</a>{% endif %}</td>
       </tr>

@@ -10,6 +10,7 @@
 {% set live_as_of = snapshot.as_of if snapshot else none %}
 {% include "_live.html" %}
 <div id="status-live" data-live-region data-live-as-of="{{ live_as_of or '' }}">
+{% if snapshot and snapshot.stale %}<div class="panel alert gap-bottom" role="status"><p>These are stored figures from {{ snapshot.as_of[:19].replace("T", " ") }} UTC, not live counts: the site cannot read its database right now, so nothing below is updating. Archived points and published results are unaffected.</p></div>{% endif %}
 
 
 {% set v2 = snapshot and snapshot.compute_ready > 1 %}
@@ -59,9 +60,11 @@
 <section class="section" id="challenges">
   <div class="section-head"><h2 id="catalogue-title">By challenge</h2><p class="muted">Expected operations are Certicom's 2009 figures, shown as powers of two. Hover for the published value.</p></div>
   {{ names.key() }}
-  {% if not snapshot %}<div class="panel alert gap-bottom"><p>Live counts are unavailable right now. The challenge list below is still accurate.</p></div>{% endif %}
-  <div class="table-wrap" role="region" aria-labelledby="catalogue-title" tabindex="0"><table class="challenge-status">
-    <thead><tr><th>Challenge</th><th class="num">Bits</th><th class="num">Expected ops</th><th>Status</th><th>Progress</th><th class="num">Points/h</th><th class="num">Runs</th><th class="num">Active 24 h</th><th class="num">Points</th>{% if v2 %}<th class="num">Individually checked points</th>{% endif %}<th class="num">Queued</th></tr></thead>
+  {% if not snapshot %}<div class="panel alert gap-bottom"><p>Live counts are unavailable right now. The challenge list below is still accurate.</p></div>
+  {% elif snapshot.stale %}<div class="panel alert gap-bottom"><p>The counts in this table are the last stored reading, not live figures.</p></div>{% endif %}
+  <p class="table-note digest-note">This narrow screen shows progress and points for each challenge. Open a challenge for its bits, expected operations, runs and queue.</p>
+  <div class="table-wrap wide" role="region" aria-labelledby="catalogue-title" tabindex="0"><table class="challenge-status digest">
+    <thead><tr><th>Challenge</th><th class="num col-l">Bits</th><th class="num col-l">Expected ops</th><th class="col-s">Status</th><th>Progress</th><th class="num col-s">Points/h</th><th class="num col-l">Runs</th><th class="num col-l">Active 24 h</th><th class="num">Points</th>{% if v2 %}<th class="num col-l">Individually checked points</th>{% endif %}<th class="num col-l">Queued</th></tr></thead>
     {% set rows = snapshot.campaigns if snapshot else challenges %}
     {% for solved, group in rows|sort(attribute="family_order")|sort(attribute="field_bits")|groupby("solved_in_2009") %}
     <tbody class="{{ 'solved' if solved else 'open' }}">
@@ -75,16 +78,16 @@
       {% set primary = row.including_historical or row if is_open else row %}
       <tr class="{{ state }}">
         <td><a class="name" href="/{{ 'results' if row.solved_in_2009 else 'challenges' }}/{{ row.id }}">{{ row.name }}</a>{{ names.kind(row) }}</td>
-        <td class="num">{{ row.field_bits }}</td>
-        <td class="num" title="{{ row.estimated_operations_2009 or '' }} (Certicom 2009)">{{ work.expected(challenge) }}</td>
-        <td>{% if row.solved_in_2009 %}{{ work.solved_status(row, row.name) }}{% elif is_open %}<a class="tag open" href="/challenges/{{ row.id }}">Accepting work</a>{% else %}<a class="tag" href="/challenges/{{ row.id }}">{{ "Not open yet" if snapshot else "Status unavailable" }}</a>{% endif %}</td>
+        <td class="num col-l">{{ row.field_bits }}</td>
+        <td class="num col-l" title="{{ row.estimated_operations_2009 or '' }} (Certicom 2009)">{{ work.expected(challenge) }}</td>
+        <td class="col-s">{% if row.solved_in_2009 %}{{ work.solved_status(row, row.name) }}{% elif is_open %}<a class="tag open" href="/challenges/{{ row.id }}">Accepting work</a>{% else %}<a class="tag" href="/challenges/{{ row.id }}">{{ "Not open yet" if snapshot else "Status unavailable" }}</a>{% endif %}</td>
         <td>{% if row.solved_in_2009 %}{{ work.solved(row) }}{% elif is_open %}<span class="bar mini" aria-hidden="true"><span style="width:{{ [primary.expected_work_percent or 0, 100]|min }}%"></span></span><span class="mono">{{ primary.expected_work_percent|percent }}</span>{% else %}—{% endif %}</td>
-        <td class="num">{{ "{:,.0f}".format(row.points_per_hour) if is_open else "—" }}</td>
-        <td class="num">{{ "{:,}".format(row.total_runs) if is_open else "—" }}</td>
-        <td class="num">{{ "{:,}".format(row.recent_runs_24h) if is_open else "—" }}</td>
+        <td class="num col-s">{{ "{:,.0f}".format(row.points_per_hour) if is_open else "—" }}</td>
+        <td class="num col-l">{{ "{:,}".format(row.total_runs) if is_open else "—" }}</td>
+        <td class="num col-l">{{ "{:,}".format(row.recent_runs_24h) if is_open else "—" }}</td>
         <td class="num">{{ "{:,}".format(row.received_points + (row.historical_points or 0)) if is_open else "—" }}</td>
-        {% if v2 %}<td class="num">{{ "{:,}".format(row.generic_verified_points) if row.generic_verified_points is not none else "—" }}</td>{% endif %}
-        <td class="num">{{ "{:,}".format(row.pending_batches) if is_open else "—" }}</td>
+        {% if v2 %}<td class="num col-l">{{ "{:,}".format(row.generic_verified_points) if row.generic_verified_points is not none else "—" }}</td>{% endif %}
+        <td class="num col-l">{{ "{:,}".format(row.pending_batches) if is_open else "—" }}</td>
       </tr>
     {% endfor %}
     {% endfor %}
@@ -96,15 +99,16 @@
 
 <section class="section" id="verification">
   <div class="section-head"><h2>Verification and queue health</h2><p class="muted">Individual point checks and sampled replay are different checks.</p></div>
-  <div class="table-wrap" tabindex="0"><table>
-    <thead><tr><th>Challenge</th><th>Individual checks / indexed points</th><th>Retired protocol 1: sampled / indexed batches</th><th>Failed or quarantined batches</th><th>Oldest awaiting processing</th><th>Last successful check</th></tr></thead>
+  <p class="table-note digest-note">This narrow screen shows the individual point checks. Open a challenge for replay, queue age and the last successful check.</p>
+  <div class="table-wrap wide" tabindex="0"><table class="digest">
+    <thead><tr><th>Challenge</th><th>Individual checks / indexed points</th><th class="col-l">Retired protocol 1: sampled / indexed batches</th><th class="col-s">Failed or quarantined batches</th><th class="col-l">Oldest awaiting processing</th><th class="col-l">Last successful check</th></tr></thead>
     <tbody>{% for row in open_rows %}{% set check = row.verification %}
       <tr><th><a href="/challenges/{{ row.id }}">{{ row.name }}</a></th>
         <td>{{ "{:,}".format(check.individually_verified_points) if check.individually_verified_points is not none else "Unavailable" }} / {{ "{:,}".format(check.individually_indexed_points) if check.individually_indexed_points is not none else "Unavailable" }}</td>
-        <td>{% if check.sampled_batches is not none %}{{ check.sampled_batches }} / {{ check.legacy_indexed_batches }}<br><small>{{ check.unsampled_batches }} not selected for replay; {{ check.unverified_batches }} unresolved</small>{% else %}Not applicable{% endif %}</td>
-        <td>{{ check.failed_batches }}</td>
-        <td>{{ check.oldest_pending_at|isoago if check.oldest_pending_at else "No batches waiting" }}</td>
-        <td>{{ check.last_checked_at|isoago if check.last_checked_at else "No successful check recorded" }}</td>
+        <td class="col-l">{% if check.sampled_batches is not none %}{{ check.sampled_batches }} / {{ check.legacy_indexed_batches }}<br><small>{{ check.unsampled_batches }} not selected for replay; {{ check.unverified_batches }} unresolved</small>{% else %}Not applicable{% endif %}</td>
+        <td class="col-s">{{ check.failed_batches }}</td>
+        <td class="col-l">{{ check.oldest_pending_at|isoago if check.oldest_pending_at else "No batches waiting" }}</td>
+        <td class="col-l">{{ check.last_checked_at|isoago if check.last_checked_at else "No successful check recorded" }}</td>
       </tr>{% endfor %}</tbody>
   </table></div>
   <p class="table-note">Every protocol 2 point is checked individually. Batches archived from the retired protocol 1 (ECC2K-130 sigma) were checked by replaying a sample, not every point or iteration. Unresolved batches reached a replay timeout or error: they remain archived but are not indexed or queued for automatic retry and need operator review. {% if imported %}The {{ "{:,}".format(imported) }} imported points are stored separately; archive audit counts are unavailable here.{% endif %} Reserved uploads have not reached verification yet. Queue age includes checks and indexing still waiting, excludes unresolved batches, and is not a failure diagnosis.</p>

@@ -36,11 +36,19 @@ for (const path of paths) {
       overflow: Math.max(0, document.documentElement.scrollWidth - innerWidth),
       brokenImages: [...document.images].filter(img => img.complete && !img.naturalWidth).map(img => img.src),
       duplicateIds: [...document.querySelectorAll('[id]')].map(el => el.id).filter((id, i, ids) => ids.indexOf(id) !== i),
+      // A column hidden behind a sideways scroll is a column nobody reads.
+      // Every table shows all of itself, at every width, by dropping the
+      // columns that do not fit (see .col-l/.col-m/.col-s in base.html).
+      clippedTables: [...document.querySelectorAll('.table-wrap')]
+        .map(wrap => ({table: wrap.querySelector('table')?.className || 'table',
+                       hidden: Math.round(wrap.scrollWidth - wrap.clientWidth)}))
+        .filter(entry => entry.hidden > 1),
       analytics: window.dataLayer,
     }));
     expect(snapshot.overflow).toBe(0);
     expect(snapshot.brokenImages).toEqual([]);
     expect(snapshot.duplicateIds).toEqual([]);
+    expect(snapshot.clippedTables).toEqual([]);
     expect(snapshot.analytics[0]).toMatchObject(['consent', 'default', {analytics_storage: 'denied', ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied'}]);
     expect(snapshot.analytics[1]).toEqual(['set', 'ads_data_redaction', true]);
     expect(snapshot.analytics[2]).toEqual(['set', {page_location: origin + path, page_referrer: ''}]);
