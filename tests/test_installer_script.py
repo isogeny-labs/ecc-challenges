@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import pty
+import re
 import select
 import stat
 import subprocess
@@ -203,3 +204,43 @@ def test_a_worker_without_the_run_command_still_gets_a_working_command(sandbox):
     assert "run --campaign" not in result.stdout
     assert f'ECC_CAMPAIGN=eccp-131 ECC_STATE_DIR="{home}/ecc-data/eccp-131"' in result.stdout
     assert f'ECC_API_KEY_FILE="{key_file(home)}"' in result.stdout
+
+
+class TestNativeInstallerSources:
+    """Every file the native installers copy has to be in the repository.
+
+    `worker/protocol.py` was deleted with protocol 1 but stayed in both copy
+    lists, so `install.sh` died on `cp: cannot stat` and the native install was
+    broken on main for days before a runner was free to report it.
+    """
+
+    @staticmethod
+    def copied_paths(script: Path, pattern: str) -> list[str]:
+        found = []
+        for line in script.read_text().splitlines():
+            if not line.startswith(pattern):
+                continue
+            found += re.findall(r"\$repo[/\\]([A-Za-z0-9_./\\-]+)", line)
+        return found
+
+    def test_the_unix_installer_copies_only_files_that_exist(self):
+        copied = self.copied_paths(ROOT / "deploy/native/install.sh", "cp ")
+        assert "worker/client.py" in copied, "the copy list was not found; fix this test"
+        missing = [name for name in copied if not (ROOT / name).exists()]
+        assert missing == []
+
+    def test_the_windows_installer_copies_only_files_that_exist(self):
+        copied = self.copied_paths(ROOT / "deploy/native/install.ps1", "Copy-Item ")
+        assert any(name.endswith("client.py") for name in copied), \
+            "the copy list was not found; fix this test"
+        missing = [name for name in copied if not (ROOT / name.replace("\\", "/")).exists()]
+        assert missing == []
+
+    def test_both_installers_carry_the_same_worker_modules(self):
+        unix = {Path(name).name for name in
+                self.copied_paths(ROOT / "deploy/native/install.sh", "cp ")
+                if name.startswith("worker/")}
+        windows = {Path(name.replace("\\", "/")).name for name in
+                   self.copied_paths(ROOT / "deploy/native/install.ps1", "Copy-Item ")
+                   if name.startswith("worker")}
+        assert unix == windows

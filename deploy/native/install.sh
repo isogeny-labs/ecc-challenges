@@ -114,7 +114,7 @@ fi
 echo "installing client to $prefix"
 rm -rf "${prefix:?}/lib"
 mkdir -p "$prefix/lib/ecc_challenges"
-cp "$repo/worker/client.py" "$repo/worker/preflight.py" "$repo/worker/protocol.py" "$prefix/lib/"
+cp "$repo/worker/client.py" "$repo/worker/preflight.py" "$prefix/lib/"
 cp -R "$repo/worker/generic" "$prefix/lib/generic"
 cp "$repo/src/ecc_challenges/__init__.py" "$prefix/lib/ecc_challenges/"
 cp -R "$repo/src/ecc_challenges/multicurve" "$prefix/lib/ecc_challenges/multicurve"
@@ -140,8 +140,9 @@ if [ "$os" = Darwin ]; then
   cat <<NEXT
 
 Installed to $prefix. Run a worker in the foreground with:
-  ECC_CAMPAIGN=eccp-131 ECC_STATE_DIR=\$HOME/ecc-data/eccp-131 \\
-  ECC_API_KEY_FILE=\$HOME/.config/ecc-challenges/api-key $prefix/bin/ecc-worker
+  $prefix/bin/ecc-worker run --campaign eccp-131
+It keeps the run in \$HOME/ecc-data/eccp-131 and reads the key from
+\$HOME/.config/ecc-challenges/api-key. --help lists every option.
 
 Or keep one running in the background with launchd:
   1. Edit $plist (curve, state directory)
@@ -168,7 +169,8 @@ else
   cat <<NEXT
 
 Installed to $prefix. Run a worker in the foreground with:
-  ECC_CAMPAIGN=eccp-131 ECC_STATE_DIR=\$HOME/ecc-data/eccp-131 \\
-  ECC_API_KEY_FILE=\$HOME/.config/ecc-challenges/api-key $prefix/bin/ecc-worker
+  $prefix/bin/ecc-worker run --campaign eccp-131
+It keeps the run in \$HOME/ecc-data/eccp-131 and reads the key from
+\$HOME/.config/ecc-challenges/api-key. --help lists every option.
 NEXT
 fi
