@@ -252,7 +252,7 @@ Prepared<FD> prepare(const Job& job, std::uint32_t walk, std::uint32_t anchor_lo
     Prepared<FD> w;
     w.ctx = Host<FD>::context(spec);
     w.n = job.n;
-    w.params = Params{walk, job.dp_bits, 5, 32, anchor_log2, (job.field_bits + 7) / 8, 0, dp_shift};
+    w.params = Params{walk, job.dp_bits, 5, 32, 256, anchor_log2, (job.field_bits + 7) / 8, 0, dp_shift};
     for (std::uint32_t i = 0; i < 32; ++i) w.params.has_db |= !is_zero(job.jumps[i].db);
     w.params.has_db |= !is_zero(escape.db);
     const auto entry = [&](const Jump& j) {
@@ -264,7 +264,31 @@ Prepared<FD> prepare(const Job& job, std::uint32_t walk, std::uint32_t anchor_lo
         return e;
     };
     for (std::uint32_t i = 0; i < 32; ++i) w.table.push_back(entry(job.jumps[i]));
-    w.table.push_back(entry(escape));
+    // v4 escapes: 256 displacements escape + k*G. The escape taken for a
+    // cycle is selected by the cycle's least fingerprint, so two different
+    // cycles do not share a displacement and cannot trap each other in a
+    // closed pair. (A single fixed escape pairs with itself under the
+    // negation map: -( -(P + D) + D ) = P.)
+    {
+        SlowPoint<FD> g{Host<FD>::field_in(job.gx, w.ctx), Host<FD>::field_in(job.gy, w.ctx), false};
+        SlowPoint<FD> cur{Host<FD>::field_in(escape.x, w.ctx), Host<FD>::field_in(escape.y, w.ctx), false};
+        typename FD::S da = Host<FD>::scalar_in(escape.da);
+        const typename FD::S db = Host<FD>::scalar_in(escape.db);
+        const typename FD::S one = Host<FD>::scalar_in(small(1));
+        for (std::uint32_t k = 0; k < 256; ++k) {
+            Entry<FD> e;
+            if (cur.infinity) {
+                // escape + k*G is the identity (probability ~256/n): fall
+                // back to the jump G itself, whose coefficients match.
+                e.x = g.x; e.y = g.y; e.da = one; e.db = Host<FD>::scalar_in(small(0));
+            } else {
+                e.x = cur.x; e.y = cur.y; e.da = da; e.db = db;
+            }
+            w.table.push_back(e);
+            cur = slow_add(cur, g, w.ctx);
+            da = FD::scalar_add(da, one, w.ctx);
+        }
+    }
     return w;
 }
 

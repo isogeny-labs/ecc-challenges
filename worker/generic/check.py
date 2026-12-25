@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 import hashlib
 import json
 import os
+import random
 from pathlib import Path
 import struct
 import subprocess
@@ -128,6 +129,95 @@ def invoke(binary, backend, folder, job_bytes, input_bytes, expect_success=True)
     return None
 
 
+def v4_job(c, table, dp_bits, count, escape):
+    header = b"ECCJOB04" + struct.pack(
+        "<8I", int(c.field_kind == "binary"), c.bits, c.n.bit_length(),
+        dp_bits, 256, count, 32, 0)
+    constants = b"".join(map(integer, (
+        c.modulus, c.a, c.b, c.n, *c.G, *c.Q)))
+    jumps = b"".join(b"".join(map(integer, (*p, a, b)))
+                     for p, a, b in table)
+    ext = struct.pack("<4I", 4, 5, 10, 64) + b"".join(
+        map(integer, (*escape[0], escape[1], escape[2])))
+    result = header + constants + jumps + ext
+    assert len(result) == 6776
+    return result
+
+
+def v4_states(c):
+    rng = random.Random(42)
+    result = []
+    for i in range(256):
+        a = rng.randrange(1, c.n)
+        b = rng.randrange(c.n)
+        result.append(State(c.mul2(a, b), a, b,
+                            (rng.randrange(1 << 32) << 32) | i,
+                            rng.randrange(1 << 40)))
+    return result
+
+
+def check_v4_escape(engines, args):
+    """Regression control for the v4 cycle escape.
+
+    The negation map makes the x-walk enter short cycles constantly. A
+    single fixed escape jump pairs with itself under the negation map
+    (-( -(P + D) + D ) = P), so escapes trap lanes in closed cycle pairs
+    forever: the DP rate collapses and most lanes end in period-2 state
+    cycles. These checks fail on such an engine.
+    """
+    summary = []
+    for c in all_instances():
+        if c.id not in ("ecc2-131", "eccp-131"):
+            continue
+        root = args.out / ("v4-escape-" + c.id)
+        root.mkdir()
+        # Random jumps, as in production: small-coefficient tables satisfy
+        # exact relations (i+j = k+l) and trap the walk independently of
+        # the escape logic.
+        rng = random.Random(7)
+        table = []
+        for _ in range(32):
+            a, b = rng.randrange(1, c.n), rng.randrange(c.n)
+            p = c.mul2(a, b)
+            assert p is not None
+            table.append((p, a, b))
+        ea, eb = rng.randrange(1, c.n), rng.randrange(c.n)
+        escape_point = c.mul2(ea, eb)
+        assert escape_point is not None
+        escape = (escape_point, ea, eb)
+        ib = b"".join(map(encode_state, v4_states(c)))
+        # DP-rate control: expected ~161 of 256 lanes stop in 65536 steps
+        # at dp16; a trapped engine reports ~34.
+        jb = v4_job(c, table, 16, 65536, escape)
+        for backend, binary in engines:
+            folder = root / ("dp16-" + backend)
+            invoke(binary, backend, folder, jb, ib)
+            found = json.loads((folder / "stdout.txt").read_text())[
+                "distinguished_points"]
+            assert found >= 100, (c.id, backend, "v4 DP rate collapsed", found)
+            summary.append({"campaign": c.id, "backend": backend,
+                            "dp16_distinguished": found})
+        # Non-trapping control: at dp40 no lane stops, and few lanes may
+        # end in a period-2 state cycle (a trapped engine has ~96%).
+        jb40 = v4_job(c, table, 40, 65536, escape)
+        outs = {}
+        for backend, binary in engines:
+            folder = root / ("trap-" + backend)
+            out, _ = invoke(binary, backend, folder, jb40, ib)
+            outs[backend] = out
+        for backend, binary in engines:
+            folder = root / ("trap-m2-" + backend)
+            out, _ = invoke(binary, backend, folder,
+                            v4_job(c, table, 40, 65534, escape), ib)
+            period2 = sum(
+                1 for i in range(256)
+                if outs[backend][i*ROW:i*ROW+192] == out[i*ROW:i*ROW+192])
+            assert period2 <= 64, (c.id, backend, "v4 lanes trapped", period2)
+            summary.append({"campaign": c.id, "backend": backend,
+                            "period2_at_65536": period2})
+    print(json.dumps({"v4_escape_checks": summary}))
+
+
 def main(argv=None):
     if not __debug__:
         raise RuntimeError("correctness checks require Python without optimization")
@@ -228,6 +318,7 @@ def main(argv=None):
         # Preserve completed campaign receipts if a later campaign fails.
         (args.out / "receipt.json").write_text(
             json.dumps(receipt, indent=2)+"\n")
+    check_v4_escape(engines, args)
     print(json.dumps({
         "campaigns_checked": len(instances),
         "cases": len(report),
