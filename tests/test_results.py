@@ -92,7 +92,7 @@ def test_solved_challenges_show_a_complete_search_instead_of_live_progress(monke
         {"github_id": 1, "login": "test", "csrf": "test"}).encode())).decode()
     with TestClient(application(multicurve_enabled=True), base_url="https://ecc-challenges.com") as client:
         for path in ("/", "/status"):
-            table = re.search(r'<table class="challenge-status">(.*?)</table>', client.get(path).text, re.S).group(1)
+            table = re.search(r'<table class="challenge-status[^"]*">(.*?)</table>', client.get(path).text, re.S).group(1)
             rows = re.findall(r'<tr class="(solved|open|not-started)">(.*?)</tr>', table, re.S)
             solved = [html for state, html in rows if state == "solved"]
             assert len(solved) == len(SOLVED)

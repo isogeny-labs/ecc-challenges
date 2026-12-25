@@ -76,3 +76,28 @@ def test_dashboard_docker_commands_start_named_workers_and_follow_logs(campaign)
         assert f"ECC_CAMPAIGN={campaign}" in run
         assert any(item.endswith(":/data") for item in run)
         assert any(item.endswith(":/run/secrets/ecc_api_key:ro") for item in run)
+
+
+def test_the_native_installers_only_copy_files_that_exist():
+    """The documented Mac, Windows and no-container Linux install paths.
+
+    `worker/protocol.py` was deleted with protocol 1 but both installers kept
+    copying it, so every native install failed at that line — on the paths
+    docs/running-a-worker.md sends Mac and Windows contributors down. A file
+    list is cheap to check here and expensive to find in a release.
+    """
+    root = Path(__file__).resolve().parents[1]
+    missing = []
+    for script, marker in (("deploy/native/install.sh", "$repo/"),
+                           ("deploy/native/install.ps1", "$repo\\")):
+        for line in (root / script).read_text().splitlines():
+            if not line.lstrip().startswith(("cp ", "Copy-Item")):
+                continue
+            for piece in shlex.split(line.replace("\\", "/"), posix=True):
+                reference = piece.strip('",')
+                if not reference.startswith("$repo/"):
+                    continue
+                path = root / reference.removeprefix("$repo/")
+                if not path.exists():
+                    missing.append(f"{script}: {reference}")
+    assert not missing, missing

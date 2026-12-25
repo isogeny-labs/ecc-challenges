@@ -15,9 +15,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from math import log2
-from threading import Lock
-from time import monotonic
 
+from .cache import LastGood
 from .catalog import BY_ID
 from .protocol import CAMPAIGN
 from .work import sigma_dp_log2
@@ -133,65 +132,61 @@ def rank(accounts: dict[int, dict], sigma_rows, generic_rows, limit: int = LIMIT
 class LeaderboardReader:
     def __init__(self, db, ttl_seconds: int = 300, *, multicurve_enabled: bool = False):
         self.db = db
-        self.ttl_seconds = ttl_seconds
         self.multicurve_enabled = multicurve_enabled
-        self._lock = Lock()
-        self._cached: dict | None = None
-        self._cached_at = 0.0
+        self._cache = LastGood(ttl_seconds, name="leaderboard")
 
     def read(self) -> dict:
-        with self._lock:
-            if self._cached is not None and monotonic() - self._cached_at < self.ttl_seconds:
-                return self._cached
-            with self.db.connection() as conn:
-                # to_jsonb keeps these reads working before migrations 008 and
-                # 012 have been applied: legacy runs used DP32, and accounts
-                # without the column are hidden.
-                accounts = {row["github_id"]: {
-                    "login": row["login"], "visible": bool(row["visible"]),
-                    "suspended": row["suspended_at"] is not None,
-                } for row in conn.execute("""
-                    SELECT a.github_id, a.login, a.suspended_at,
-                           coalesce((to_jsonb(a)->>'leaderboard_visible')::boolean, false) AS visible
-                    FROM ecc_public.accounts a
-                """).fetchall()}
-                sigma = conn.execute("""
-                    SELECT r.account_id,
-                           coalesce((to_jsonb(r)->>'dp_weight')::int, 32) AS dp_weight,
-                           sum(r.total_bytes / 32 - coalesce(f.records, 0)) AS points,
+        """The board, or the last good one marked stale while the database is away."""
+        return self._cache.read(self._load)
+
+    def _load(self) -> dict:
+        with self.db.connection() as conn:
+            # to_jsonb keeps these reads working before migrations 008 and
+            # 012 have been applied: legacy runs used DP32, and accounts
+            # without the column are hidden.
+            accounts = {row["github_id"]: {
+                "login": row["login"], "visible": bool(row["visible"]),
+                "suspended": row["suspended_at"] is not None,
+            } for row in conn.execute("""
+                SELECT a.github_id, a.login, a.suspended_at,
+                       coalesce((to_jsonb(a)->>'leaderboard_visible')::boolean, false) AS visible
+                FROM ecc_public.accounts a
+            """).fetchall()}
+            sigma = conn.execute("""
+                SELECT r.account_id,
+                       coalesce((to_jsonb(r)->>'dp_weight')::int, 32) AS dp_weight,
+                       sum(r.total_bytes / 32 - coalesce(f.records, 0)) AS points,
+                       count(*) AS runs, max(r.last_seen_at) AS last_seen_at
+                FROM ecc_public.runs r
+                LEFT JOIN (
+                    SELECT run_id, sum(records) AS records FROM ecc_public.batches
+                    WHERE audit_state IN ('failed', 'quarantined') GROUP BY run_id
+                ) f ON f.run_id = r.run_id
+                WHERE r.suspended_at IS NULL
+                GROUP BY 1, 2
+            """).fetchall()
+            generic = []
+            if self.multicurve_enabled:
+                generic = conn.execute("""
+                    SELECT r.account_id, n.campaign_id,
+                           (n.manifest->'walk'->>'dp_bits')::int AS dp_bits,
+                           sum(r.total_records - coalesce(f.records, 0)) AS points,
                            count(*) AS runs, max(r.last_seen_at) AS last_seen_at
-                    FROM ecc_public.runs r
+                    FROM ecc_public.dp_runs r
+                    JOIN ecc_public.dp_namespaces n ON n.id = r.namespace_id
                     LEFT JOIN (
-                        SELECT run_id, sum(records) AS records FROM ecc_public.batches
-                        WHERE audit_state IN ('failed', 'quarantined') GROUP BY run_id
-                    ) f ON f.run_id = r.run_id
+                        SELECT run_id, sum(records) AS records FROM ecc_public.dp_batches
+                        WHERE state = 'failed' GROUP BY run_id
+                    ) f ON f.run_id = r.id
                     WHERE r.suspended_at IS NULL
-                    GROUP BY 1, 2
+                    GROUP BY 1, 2, 3
                 """).fetchall()
-                generic = []
-                if self.multicurve_enabled:
-                    generic = conn.execute("""
-                        SELECT r.account_id, n.campaign_id,
-                               (n.manifest->'walk'->>'dp_bits')::int AS dp_bits,
-                               sum(r.total_records - coalesce(f.records, 0)) AS points,
-                               count(*) AS runs, max(r.last_seen_at) AS last_seen_at
-                        FROM ecc_public.dp_runs r
-                        JOIN ecc_public.dp_namespaces n ON n.id = r.namespace_id
-                        LEFT JOIN (
-                            SELECT run_id, sum(records) AS records FROM ecc_public.dp_batches
-                            WHERE state = 'failed' GROUP BY run_id
-                        ) f ON f.run_id = r.id
-                        WHERE r.suspended_at IS NULL
-                        GROUP BY 1, 2, 3
-                    """).fetchall()
-            result = rank(
-                accounts,
-                [(r["account_id"], r["dp_weight"], r["points"], r["runs"], r["last_seen_at"]) for r in sigma],
-                [(r["account_id"], r["campaign_id"], r["dp_bits"], r["points"], r["runs"], r["last_seen_at"])
-                 for r in generic])
-            self._cached, self._cached_at = result, monotonic()
-            return result
+        result = rank(
+            accounts,
+            [(r["account_id"], r["dp_weight"], r["points"], r["runs"], r["last_seen_at"]) for r in sigma],
+            [(r["account_id"], r["campaign_id"], r["dp_bits"], r["points"], r["runs"], r["last_seen_at"])
+             for r in generic])
+        return result
 
     def invalidate(self) -> None:
-        with self._lock:
-            self._cached = None
+        self._cache.invalidate()

@@ -7,6 +7,7 @@
 {% if not board %}
 <div class="panel alert"><p>The leaderboard is unavailable right now. Live totals are on the <a href="/status">status page</a>.</p></div>
 {% else %}
+{% if board.stale %}<div class="panel alert" role="status"><p>These standings are a stored reading, not live: the site cannot read its database right now, so recent work is not counted below.</p></div>{% endif %}
 <dl class="stats" aria-label="Totals">
   <div class="stat"><dt>Listed contributors</dt><dd>{{ "{:,}".format(board.named_total) }}<small>{% if board.hidden.accounts %}and {{ "{:,}".format(board.hidden.accounts) }} not listed{% else %}everyone with work so far{% endif %}</small></dd></div>
   <div class="stat"><dt>Estimated operations</dt><dd>{{ board.total_operations_log2|pow2 if board.total_operations_log2 is not none else "—" }}<small>all contributors, open challenges</small></dd></div>
