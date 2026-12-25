@@ -347,7 +347,7 @@ def preflight(root: Path | None = None) -> dict:
     import client as entry
 
     if root is None:
-        root = Path(os.environ.get("ECC_STATE_DIR", "/data"))
+        root = entry.state_directory()
     protocol, campaign = entry.resolve_target(root)
     check_generic_configuration()
     state = check_state(root, protocol)

@@ -121,10 +121,14 @@ cp -R "$repo/src/ecc_challenges/multicurve" "$prefix/lib/ecc_challenges/multicur
 find "$prefix/lib" -name __pycache__ -prune -exec rm -rf {} +
 cat > "$prefix/bin/ecc-worker" <<WRAPPER
 #!/bin/sh
-# Settings come from the environment; see docs/running-a-worker.md.
+# A native install needs no settings: 'ecc-worker run' keeps each challenge's
+# run under ~/ecc-data and reads the key saved by the installer. Options and
+# environment variables override these; see docs/running-a-worker.md.
 export ECC_GENERIC_ENGINE="\${ECC_GENERIC_ENGINE:-$prefix/bin/generic-engine}"
 export ECC_PROTOCOL="\${ECC_PROTOCOL:-2}"
 export ECC_API_URL="\${ECC_API_URL:-https://ecc-challenges.com}"
+export ECC_STATE_ROOT="\${ECC_STATE_ROOT:-\$HOME/ecc-data}"
+export ECC_API_KEY_FILE="\${ECC_API_KEY_FILE:-\$HOME/.config/ecc-challenges/api-key}"
 exec "$python" -B "$prefix/lib/client.py" "\$@"
 WRAPPER
 chmod 0755 "$prefix/bin/ecc-worker"
@@ -136,8 +140,9 @@ if [ "$os" = Darwin ]; then
   cat <<NEXT
 
 Installed to $prefix. Run a worker in the foreground with:
-  ECC_CAMPAIGN=eccp-131 ECC_STATE_DIR=\$HOME/ecc-data/eccp-131 \\
-  ECC_API_KEY_FILE=\$HOME/.config/ecc-challenges/api-key $prefix/bin/ecc-worker
+  $prefix/bin/ecc-worker run --campaign eccp-131
+It keeps the run in \$HOME/ecc-data/eccp-131 and reads the key from
+\$HOME/.config/ecc-challenges/api-key. --help lists every option.
 
 Or keep one running in the background with launchd:
   1. Edit $plist (curve, state directory)
@@ -164,7 +169,8 @@ else
   cat <<NEXT
 
 Installed to $prefix. Run a worker in the foreground with:
-  ECC_CAMPAIGN=eccp-131 ECC_STATE_DIR=\$HOME/ecc-data/eccp-131 \\
-  ECC_API_KEY_FILE=\$HOME/.config/ecc-challenges/api-key $prefix/bin/ecc-worker
+  $prefix/bin/ecc-worker run --campaign eccp-131
+It keeps the run in \$HOME/ecc-data/eccp-131 and reads the key from
+\$HOME/.config/ecc-challenges/api-key. --help lists every option.
 NEXT
 fi

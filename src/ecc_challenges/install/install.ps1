@@ -101,13 +101,29 @@ if ($env:ECC_API_KEY) {
 
 New-Item -ItemType Directory -Force $state | Out-Null
 $worker = Join-Path $prefix 'bin\ecc-worker.cmd'
+# The worker is built from $ref, which may predate the 'run' command, so ask the
+# binary that was just built which form it takes rather than assuming.
+$options = $false
+try {
+    & $worker run --help *> $null
+    $options = ($LASTEXITCODE -eq 0)
+} catch {}
+if ($options) {
+    $start = "& '$worker' run --campaign $campaign"
+    if ($state -ne (Join-Path $env:USERPROFILE "ecc-data\$campaign")) {
+        $start += " --state-dir '$state'"
+    }
+} else {
+    $start = "`$env:ECC_CAMPAIGN = '$campaign'; `$env:ECC_STATE_DIR = '$state'; & '$worker'"
+}
 Write-Host @"
 
 Installed. Start a worker any time in PowerShell with:
-  `$env:ECC_CAMPAIGN = '$campaign'; `$env:ECC_STATE_DIR = '$state'; & '$worker'
+  $start
 Stop it with Ctrl-C: it finishes its round, uploads and saves. Keep
 $state; the run resumes from it.
 "@
+if ($options) { Write-Host "& '$worker' --help lists every option." }
 
 $enabled = $false
 try { $enabled = (Invoke-RestMethod -UseBasicParsing "$api/v1/campaigns").multicurve_enabled } catch {}
@@ -122,7 +138,11 @@ see $api/v1/campaigns). Start the command above once it is on.
 if ($env:ECC_START -eq 'no') { return }
 $answer = Read-Host 'Start the worker now? [Y/n]'
 if ($answer -match '^[nN]') { return }
-$env:ECC_CAMPAIGN = $campaign
-$env:ECC_STATE_DIR = $state
-& $worker
+if ($options) {
+    & $worker run --campaign $campaign --state-dir $state
+} else {
+    $env:ECC_CAMPAIGN = $campaign
+    $env:ECC_STATE_DIR = $state
+    & $worker
+}
 }

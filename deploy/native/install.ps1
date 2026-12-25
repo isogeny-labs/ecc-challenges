@@ -90,11 +90,14 @@ Get-ChildItem $lib -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurs
 
 $wrapper = @"
 @echo off
-rem Settings come from the environment; see docs\running-a-worker.md.
+rem A native install needs no settings: 'ecc-worker run' keeps each challenge's
+rem run under %USERPROFILE%\ecc-data and reads the saved key. Options and
+rem environment variables override these; see docs\running-a-worker.md.
 setlocal
 if not defined ECC_GENERIC_ENGINE set "ECC_GENERIC_ENGINE=$bin\generic-engine.exe"
 if not defined ECC_PROTOCOL set "ECC_PROTOCOL=2"
 if not defined ECC_API_URL set "ECC_API_URL=https://ecc-challenges.com"
+if not defined ECC_STATE_ROOT set "ECC_STATE_ROOT=%USERPROFILE%\ecc-data"
 if not defined ECC_API_KEY if not defined ECC_API_KEY_FILE set "ECC_API_KEY_FILE=%USERPROFILE%\.config\ecc-challenges\api-key"
 "$python" -B "$lib\client.py" %*
 "@

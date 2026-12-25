@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import pty
+import re
 import select
 import stat
 import subprocess
@@ -24,16 +25,40 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLER = ROOT / "src/ecc_challenges/install/install.sh"
 KEY = "ecc1_" + "0123456789abcdef01234567" + "_" + "A" * 43
+# Mirrors the wrapper deploy/native/install.sh writes, including the defaults a
+# native install relies on, and the 'run' command the installer probes for.
 STUB_WORKER = textwrap.dedent("""\
     #!/bin/sh
+    export ECC_STATE_ROOT="${ECC_STATE_ROOT:-$HOME/ecc-data}"
+    export ECC_API_KEY_FILE="${ECC_API_KEY_FILE:-$HOME/.config/ecc-challenges/api-key}"
+    case "$1" in
+      run) [ "$2" = --help ] && exit 0 ;;
+      *) : ;;
+    esac
+    echo "stub-worker ECC_API_KEY=${ECC_API_KEY-unset} ECC_API_KEY_FILE=$ECC_API_KEY_FILE args=$*"
+    exit 0
+    """)
+
+# A worker built from an older pinned ref: it has no 'run' command, so the
+# installer must fall back to the environment-variable form.
+LEGACY_STUB_WORKER = textwrap.dedent("""\
+    #!/bin/sh
+    if [ $# -gt 0 ]; then
+      echo "usage: client.py [--check | --preflight]" >&2
+      exit 10
+    fi
     echo "stub-worker ECC_API_KEY=${ECC_API_KEY-unset} ECC_API_KEY_FILE=$ECC_API_KEY_FILE ECC_CAMPAIGN=$ECC_CAMPAIGN"
     exit 0
     """)
 
 
 @pytest.fixture
-def sandbox(tmp_path: Path):
-    """A HOME, a fake curl and a source tarball with a stub native installer."""
+def sandbox(tmp_path: Path, request):
+    """A HOME, a fake curl and a source tarball with a stub native installer.
+
+    Parametrize indirectly with "legacy" for a worker that predates the CLI.
+    """
+    worker = LEGACY_STUB_WORKER if getattr(request, "param", "options") == "legacy" else STUB_WORKER
     home = tmp_path / "home"
     home.mkdir()
     source = tmp_path / "source" / "ecc-challenges"
@@ -46,7 +71,7 @@ def sandbox(tmp_path: Path):
         while [ $# -gt 0 ]; do case "$1" in --prefix) prefix=$2; shift 2 ;; *) shift ;; esac; done
         mkdir -p "$prefix/bin"
         cat > "$prefix/bin/ecc-worker" <<'EOF'
-        """) + STUB_WORKER + textwrap.dedent("""\
+        """) + worker + textwrap.dedent("""\
         EOF
         chmod 0755 "$prefix/bin/ecc-worker"
         echo '{"backends":["cpu"]}'
@@ -92,7 +117,9 @@ def test_env_key_is_validated_saved_privately_and_not_prompted_for(sandbox):
     assert f"saved the key to {key_file(home)}" in result.stdout
     assert key_file(home).read_text() == KEY + "\n"
     assert stat.S_IMODE(key_file(home).stat().st_mode) == 0o600
-    assert f'ECC_API_KEY_FILE="{key_file(home)}"' in result.stdout
+    # The printed command is the simple one; the key file is the wrapper's default.
+    assert "ecc-worker\" run --campaign eccp-131" in result.stdout
+    assert "ECC_API_KEY_FILE=" not in result.stdout
 
 
 def test_env_key_replaces_a_stale_key_file(sandbox):
@@ -162,5 +189,58 @@ def test_worker_starts_with_the_key_file_only(sandbox):
     text = output.decode(errors="replace")
     assert os.waitstatus_to_exitcode(status) == 0, text
     assert answered, text
-    assert f"stub-worker ECC_API_KEY=unset ECC_API_KEY_FILE={key_file(home)} ECC_CAMPAIGN=eccp-131" in text
+    assert f"stub-worker ECC_API_KEY=unset ECC_API_KEY_FILE={key_file(home)}" in text
+    assert "args=run --campaign eccp-131" in text
     assert key_file(home).read_text() == KEY + "\n"
+
+
+@pytest.mark.parametrize("sandbox", ["legacy"], indirect=True)
+def test_a_worker_without_the_run_command_still_gets_a_working_command(sandbox):
+    """The build comes from a pinned ref that may predate the CLI, so the
+    installer asks the binary it built and prints the form that one takes."""
+    home, env = sandbox
+    result = run_installer(env, ECC_API_KEY=KEY)
+    assert result.returncode == 0, result.stderr
+    assert "run --campaign" not in result.stdout
+    assert f'ECC_CAMPAIGN=eccp-131 ECC_STATE_DIR="{home}/ecc-data/eccp-131"' in result.stdout
+    assert f'ECC_API_KEY_FILE="{key_file(home)}"' in result.stdout
+
+
+class TestNativeInstallerSources:
+    """Every file the native installers copy has to be in the repository.
+
+    `worker/protocol.py` was deleted with protocol 1 but stayed in both copy
+    lists, so `install.sh` died on `cp: cannot stat` and the native install was
+    broken on main for days before a runner was free to report it.
+    """
+
+    @staticmethod
+    def copied_paths(script: Path, pattern: str) -> list[str]:
+        found = []
+        for line in script.read_text().splitlines():
+            if not line.startswith(pattern):
+                continue
+            found += re.findall(r"\$repo[/\\]([A-Za-z0-9_./\\-]+)", line)
+        return found
+
+    def test_the_unix_installer_copies_only_files_that_exist(self):
+        copied = self.copied_paths(ROOT / "deploy/native/install.sh", "cp ")
+        assert "worker/client.py" in copied, "the copy list was not found; fix this test"
+        missing = [name for name in copied if not (ROOT / name).exists()]
+        assert missing == []
+
+    def test_the_windows_installer_copies_only_files_that_exist(self):
+        copied = self.copied_paths(ROOT / "deploy/native/install.ps1", "Copy-Item ")
+        assert any(name.endswith("client.py") for name in copied), \
+            "the copy list was not found; fix this test"
+        missing = [name for name in copied if not (ROOT / name.replace("\\", "/")).exists()]
+        assert missing == []
+
+    def test_both_installers_carry_the_same_worker_modules(self):
+        unix = {Path(name).name for name in
+                self.copied_paths(ROOT / "deploy/native/install.sh", "cp ")
+                if name.startswith("worker/")}
+        windows = {Path(name.replace("\\", "/")).name for name in
+                   self.copied_paths(ROOT / "deploy/native/install.ps1", "Copy-Item ")
+                   if name.startswith("worker")}
+        assert unix == windows

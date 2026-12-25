@@ -7,6 +7,7 @@ reused, so the record they hold is preserved."""
 
 from __future__ import annotations
 
+import argparse
 import os
 from pathlib import Path
 import re
@@ -95,8 +96,91 @@ def resolve_target(root: Path) -> tuple[int, str]:
     return 2, campaign
 
 
+# Each option sets the environment variable the worker already reads, so a
+# container passing variables and a person passing flags take the same path.
+OPTION_ENV = {
+    "campaign": "ECC_CAMPAIGN",
+    "state_dir": "ECC_STATE_DIR",
+    "key_file": "ECC_API_KEY_FILE",
+    "api_url": "ECC_API_URL",
+    "backend": "ECC_BACKEND",
+    "lanes": "ECC_LANES",
+}
+
+
+def add_settings(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--campaign", metavar="ID",
+                        help="challenge to work on, e.g. eccp-131; a state directory that "
+                             "already holds a run resumes that run's challenge")
+    parser.add_argument("--state-dir", metavar="DIR",
+                        help="where this worker keeps its run ID and checkpoint; keep it "
+                             "between restarts, one directory per worker")
+    parser.add_argument("--key-file", metavar="PATH", help="file holding the contributor API key")
+    parser.add_argument("--api-url", metavar="URL", help="gateway to upload to")
+    parser.add_argument("--backend", choices=("auto", "cpu", "cuda", "metal"),
+                        help="engine to walk with (default: auto)")
+    parser.add_argument("--lanes", metavar="N", help="parallel walks per round")
+
+
+class Parser(argparse.ArgumentParser):
+    """A rejected option is a configuration error like any other, so it leaves
+    by the documented exit code rather than argparse's own 2."""
+
+    def error(self, message: str):
+        self.print_usage(sys.stderr)
+        raise preflight.ConfigurationError(message, preflight.EXIT_USAGE)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = Parser(
+        prog="ecc-worker", description="Run a worker on an ECC Challenges challenge.",
+        epilog="Every option can also be given as an environment variable "
+               "(--campaign is ECC_CAMPAIGN, and so on); the option wins. "
+               "See https://ecc-challenges.com/docs/running-a-worker.")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND",
+                                     parser_class=Parser)
+    run = commands.add_parser("run", help="walk, upload and checkpoint until stopped")
+    check = commands.add_parser("check", help="check the engine against every curve and exit")
+    flight = commands.add_parser("preflight", help="report whether this worker could start, and exit")
+    for command in (run, check, flight):
+        add_settings(command)
+    return parser
+
+
+def normalise(argv: list[str]) -> list[str]:
+    """Accept the forms that predate this CLI: no arguments means ``run``, and
+    the container images and CI call ``--check`` and ``--preflight``."""
+    if not argv:
+        return ["run"]
+    if argv[0] in ("--check", "--preflight"):
+        return [argv[0].lstrip("-"), *argv[1:]]
+    if argv[0].startswith("-") and argv[0] not in ("-h", "--help"):
+        return ["run", *argv]
+    return argv
+
+
+def apply_settings(args: argparse.Namespace) -> None:
+    for option, variable in OPTION_ENV.items():
+        value = getattr(args, option, None)
+        if value is not None:
+            os.environ[variable] = str(value)
+
+
+def state_directory() -> Path:
+    """Where to keep the run. ``ECC_STATE_DIR`` decides it when set, as in the
+    container images. A native install sets ``ECC_STATE_ROOT`` instead, so that
+    each challenge gets its own directory under it without naming one."""
+    chosen = os.environ.get("ECC_STATE_DIR")
+    if chosen:
+        return Path(chosen).expanduser()
+    root = os.environ.get("ECC_STATE_ROOT")
+    if not root:
+        return Path("/data")
+    return Path(root).expanduser() / (os.environ.get("ECC_CAMPAIGN") or NEW_RUN_CAMPAIGN).lower()
+
+
 def main() -> int:
-    root = Path(os.environ.get("ECC_STATE_DIR", "/data"))
+    root = state_directory()
     root.mkdir(parents=True, exist_ok=True)
     key = read_api_key()
     _protocol, campaign = resolve_target(root)
@@ -106,13 +190,13 @@ def main() -> int:
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:] == ["--check"]:
+        arguments = build_parser().parse_args(normalise(sys.argv[1:]))
+        apply_settings(arguments)
+        if arguments.command == "check":
             from generic.check import worker_main
             raise SystemExit(worker_main())
-        if sys.argv[1:] == ["--preflight"]:
+        if arguments.command == "preflight":
             raise SystemExit(preflight.main())
-        if sys.argv[1:]:
-            raise preflight.ConfigurationError("usage: client.py [--check | --preflight]")
         raise SystemExit(main())
     except Exception as exc:
         code = preflight.classify(exc)
