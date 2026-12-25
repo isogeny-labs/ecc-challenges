@@ -54,13 +54,69 @@ native install needs nothing else: the state directory defaults to
 ~/.local/ecc-challenges/bin/ecc-worker --help
 ```
 
-The commands are `run`, `check` (test the engine against every curve) and
-`preflight` (report whether this worker could start). Every setting has an
-option, listed by `--help`: `--campaign`, `--state-dir`, `--key-file`,
-`--api-url`, `--backend` and `--lanes`. Each one sets the matching variable in
-[Settings](#settings), and the option wins when both are given, so the
-container recipes that pass variables are unaffected. Running the worker with
-no arguments still starts it, which is what the images' entry point does.
+The commands are `run`, `check` (test the engine against every curve),
+`preflight` (report whether this worker could start), `close` (retire the run in
+this state directory) and `devices` (list what the engine can see). Running the
+worker with no arguments still starts it, which is what the images' entry point
+does.
+
+Options and commands are the interface. Every setting has an option, listed by
+`--help`; nothing needs an environment variable. The container, systemd and
+Kubernetes recipes below set the matching variables instead, because that is how
+those systems pass configuration, and an option wins over a variable when both
+are given. [Settings](#settings) maps the two.
+
+The contributor key is deliberately not an option. Pass `--key-file`, or let a
+native install find the saved key: anything written in a command line is visible
+to other users of the machine through the process list, and is kept in shell
+history.
+
+| Option | Variable | Chooses |
+| --- | --- | --- |
+| `--campaign ID` | `ECC_CAMPAIGN` | The challenge to work on |
+| `--state-dir DIR` | `ECC_STATE_DIR` | Where the run ID and checkpoint live |
+| `--state-root DIR` | `ECC_STATE_ROOT` | Parent for per-challenge state directories |
+| `--key-file PATH` | `ECC_API_KEY_FILE` | The contributor key file |
+| `--api-url URL` | `ECC_API_URL` | The gateway to upload to |
+| `--backend NAME` | `ECC_BACKEND` | `auto`, `cpu`, `cuda` or `metal` |
+| `--gpu N` | `ECC_GPU` | Which GPU, by index |
+| `--threads N` | `OMP_NUM_THREADS` | CPU engine threads |
+| `--engine PATH` | `ECC_GENERIC_ENGINE` | The engine binary to walk with |
+| `--walk NAME`, `--algorithm NAME` | `ECC_WALK` | `v2`, the adding walk, or `negation` |
+| `--lanes N` | `ECC_LANES` | Parallel walks per round |
+| `--steps-per-round N` | `ECC_STEPS_PER_ROUND` | Steps between checkpoints |
+| `--out DIR` (on `check`) | `ECC_CHECK_OUT` | Where `check` writes its receipt |
+
+### Choosing a GPU
+
+`devices` asks the engine what it can see, without starting a round, and prints
+the index that `--gpu` takes. Add `--json` for the engine's own output.
+
+```sh
+ecc-worker devices
+```
+
+```
+engine   /home/you/.local/ecc-challenges/bin/generic-engine
+backends cpu, cuda
+cpu      32 threads  --backend cpu [--threads N]
+cuda     2 devices, indexes 0, 1  --backend cuda --gpu N
+```
+
+Run one worker per GPU, each with its own state directory, and never share a
+state directory between live runs:
+
+```sh
+ecc-worker run --campaign eccp-131 --backend cuda --gpu 0 --state-dir ~/ecc-data/gpu0 &
+ecc-worker run --campaign eccp-131 --backend cuda --gpu 1 --state-dir ~/ecc-data/gpu1 &
+```
+
+On a Mac the Metal devices are listed by name, and `--gpu` indexes that list.
+`--gpu` applies to the GPU backends; the CPU backend takes `--threads` instead.
+
+`--lanes` and `--steps-per-round` are fixed for a run once it starts, so a state
+directory that already holds a run keeps the values it began with. A mistyped
+number is refused before any work begins, with exit code 10.
 
 Both installers read `ECC_CAMPAIGN` (default `eccp-131`) from the environment, for
 example `curl -fsSL https://ecc-challenges.com/install.sh | ECC_CAMPAIGN=ecc2-131 sh`,
@@ -425,21 +481,27 @@ cluster's policy on long-running jobs and outbound HTTPS first.
 
 ## Settings
 
+Each variable below has a command-line option, named in its row, and the option
+wins when both are given. Prefer the options; these are for the container,
+systemd and Kubernetes recipes, which pass configuration as variables.
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `ECC_CAMPAIGN` | set by the installers, dashboard commands and recipes, usually `eccp-131`; if unset, current images use `ecc2k-130` | Curve ID from the catalog |
-| `ECC_BACKEND` | `auto` (CPU-only image: `cpu`) | `cuda`, `metal`, `cpu`, or `auto` (Metal on a Mac whose engine sees a Metal device, CUDA when `nvidia-smi` sees a GPU, else CPU) |
-| `ECC_GPU` | unset | GPU index for this worker (CUDA device, or Metal device from `generic-engine --probe`) |
-| `OMP_NUM_THREADS` | all available cores | CPU engine threads (also honored by builds without OpenMP) |
-| `ECC_LANES` | GPU (CUDA, Metal) 64, CPU 4 × threads; ECC2-131 and ECCp-131 (walk 4): GPU 4096, CPU 32 × threads | Parallel walks. Fixed for a run once it starts |
-| `ECC_STEPS_PER_ROUND` | 256; ECC2-131 and ECCp-131 (walk 4): 4096 | Steps between checkpoints. Fixed for a run once it starts |
+| `ECC_CAMPAIGN` | set by the installers, dashboard commands and recipes, usually `eccp-131`; if unset, current images use `ecc2k-130` | Curve ID from the catalog (`--campaign`) |
+| `ECC_BACKEND` | `auto` (CPU-only image: `cpu`) | `cuda`, `metal`, `cpu`, or `auto` (Metal on a Mac whose engine sees a Metal device, CUDA when `nvidia-smi` sees a GPU, else CPU) (`--backend`) |
+| `ECC_GPU` | unset | GPU index for this worker (CUDA device, or Metal device from `generic-engine --probe`) (`--gpu`) |
+| `OMP_NUM_THREADS` | all available cores | CPU engine threads (also honored by builds without OpenMP) (`--threads`) |
+| `ECC_LANES` | GPU (CUDA, Metal) 64, CPU 4 × threads; ECC2-131 and ECCp-131 (walk 4): GPU 4096, CPU 32 × threads | Parallel walks. Fixed for a run once it starts (`--lanes`) |
+| `ECC_STEPS_PER_ROUND` | 256; ECC2-131 and ECCp-131 (walk 4): 4096 | Steps between checkpoints. Fixed for a run once it starts (`--steps-per-round`) |
+| `ECC_WALK` | the challenge's own default | `v2`, the adding walk, or `negation`, the generic negation walk (`--walk`, `--algorithm`) |
+| `ECC_GENERIC_ENGINE` | set by the installers and images | The engine binary to walk with (`--engine`) |
 | `ECC_STATE_DIR` | `/data` | Persistent state directory (`--state-dir`) |
 | `ECC_STATE_ROOT` | unset; the native installers set it to `~/ecc-data` | Parent for per-challenge state directories, used only when `ECC_STATE_DIR` is unset |
-| `ECC_API_KEY_FILE` | `/run/secrets/ecc_api_key` | Key file |
+| `ECC_API_KEY_FILE` | `/run/secrets/ecc_api_key` | Key file (`--key-file`) |
 | `ECC_API_KEY` | unset | Key as an environment variable instead of a file |
 | `ECC_PROTOCOL` | `2` | The only accepted value; `1` (the retired ECC2K-130 sigma walk) exits with `configuration_invalid` |
-| `ECC_ACTION` | `work` | `close` retires the run in this state directory |
-| `ECC_API_URL` | `https://ecc-challenges.com` | Gateway |
+| `ECC_ACTION` | `work` | `close` retires the run in this state directory (the `close` command) |
+| `ECC_API_URL` | `https://ecc-challenges.com` | Gateway (`--api-url`) |
 
 ## How each recipe was checked
 
