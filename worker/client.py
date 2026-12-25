@@ -8,6 +8,7 @@ reused, so the record they hold is preserved."""
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -101,11 +102,23 @@ def resolve_target(root: Path) -> tuple[int, str]:
 OPTION_ENV = {
     "campaign": "ECC_CAMPAIGN",
     "state_dir": "ECC_STATE_DIR",
+    "state_root": "ECC_STATE_ROOT",
     "key_file": "ECC_API_KEY_FILE",
     "api_url": "ECC_API_URL",
     "backend": "ECC_BACKEND",
+    "gpu": "ECC_GPU",
+    "threads": "OMP_NUM_THREADS",
+    "walk": "ECC_WALK",
     "lanes": "ECC_LANES",
+    "steps_per_round": "ECC_STEPS_PER_ROUND",
+    "engine": "ECC_GENERIC_ENGINE",
+    "check_out": "ECC_CHECK_OUT",
 }
+
+# The limits the worker and preflight already enforce, checked here as well so a
+# mistyped option is refused before a round starts rather than part way in.
+OPTION_RANGE = {"gpu": (0, 255), "threads": (1, 4096), "lanes": (1, 4096),
+                "steps_per_round": (1, 1048576)}
 
 
 def add_settings(parser: argparse.ArgumentParser) -> None:
@@ -115,11 +128,50 @@ def add_settings(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--state-dir", metavar="DIR",
                         help="where this worker keeps its run ID and checkpoint; keep it "
                              "between restarts, one directory per worker")
+    parser.add_argument("--state-root", metavar="DIR",
+                        help="parent for per-challenge state directories, used when "
+                             "--state-dir is not given; a native install sets ~/ecc-data")
     parser.add_argument("--key-file", metavar="PATH", help="file holding the contributor API key")
     parser.add_argument("--api-url", metavar="URL", help="gateway to upload to")
-    parser.add_argument("--backend", choices=("auto", "cpu", "cuda", "metal"),
-                        help="engine to walk with (default: auto)")
-    parser.add_argument("--lanes", metavar="N", help="parallel walks per round")
+
+    hardware = parser.add_argument_group("hardware")
+    hardware.add_argument("--backend", choices=("auto", "cpu", "cuda", "metal"),
+                          help="engine to walk with (default: auto, which picks Metal on a Mac "
+                               "whose engine sees a Metal device, CUDA when a GPU is visible, "
+                               "else the CPU)")
+    hardware.add_argument("--gpu", metavar="N",
+                          help="which GPU, by index: a CUDA device, or a Metal device in the "
+                               "order 'devices' lists them. One worker per GPU")
+    hardware.add_argument("--threads", metavar="N",
+                          help="CPU engine threads (default: every core). Ignored by the GPU "
+                               "backends")
+    hardware.add_argument("--engine", metavar="PATH",
+                          help="the generic-engine binary to walk with")
+
+    walk = parser.add_argument_group("algorithm and round size")
+    walk.add_argument("--walk", "--algorithm", dest="walk", metavar="NAME",
+                      choices=("v2", "negation"),
+                      help="walk to run: v2, the adding walk, or negation, the generic negation "
+                           "walk. A challenge picks its own default; a state directory that "
+                           "holds a run keeps that run's walk")
+    walk.add_argument("--lanes", metavar="N",
+                      help="parallel walks per round. Fixed for a run once it starts")
+    walk.add_argument("--steps-per-round", metavar="N",
+                      help="steps between checkpoints. Fixed for a run once it starts")
+
+
+def check_ranges(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    for option, (low, high) in OPTION_RANGE.items():
+        value = getattr(args, option, None)
+        if value is None:
+            continue
+        name = "--" + option.replace("_", "-")
+        try:
+            number = int(value)
+        except ValueError:
+            parser.error(f"{name} must be a whole number, not {value!r}")
+        if not low <= number <= high:
+            parser.error(f"{name} must be between {low} and {high}")
 
 
 class Parser(argparse.ArgumentParser):
@@ -134,16 +186,26 @@ class Parser(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     parser = Parser(
         prog="ecc-worker", description="Run a worker on an ECC Challenges challenge.",
-        epilog="Every option can also be given as an environment variable "
-               "(--campaign is ECC_CAMPAIGN, and so on); the option wins. "
+        epilog="Options and commands are the interface. The container recipes set the "
+               "matching environment variables instead (--campaign is ECC_CAMPAIGN, and so "
+               "on) and an option wins over one. The contributor key is deliberately not an "
+               "option: pass --key-file, because anything in a command line is visible to "
+               "other users through the process list and is kept in shell history. "
                "See https://ecc-challenges.com/docs/running-a-worker.")
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND",
                                      parser_class=Parser)
     run = commands.add_parser("run", help="walk, upload and checkpoint until stopped")
     check = commands.add_parser("check", help="check the engine against every curve and exit")
     flight = commands.add_parser("preflight", help="report whether this worker could start, and exit")
-    for command in (run, check, flight):
+    close = commands.add_parser("close", help="retire the run in this state directory, and exit")
+    for command in (run, check, flight, close):
         add_settings(command)
+    check.add_argument("--out", metavar="DIR", dest="check_out",
+                       help="write the check's receipt and control vectors here")
+    devices = commands.add_parser("devices", help="list the backends and GPUs this engine can see")
+    devices.add_argument("--engine", metavar="PATH",
+                         help="the generic-engine binary to ask")
+    devices.add_argument("--json", action="store_true", help="print the engine's own JSON")
     return parser
 
 
@@ -164,6 +226,69 @@ def apply_settings(args: argparse.Namespace) -> None:
         value = getattr(args, option, None)
         if value is not None:
             os.environ[variable] = str(value)
+    # The worker reads the action from the environment; the command word is the
+    # only way to ask for it from a terminal.
+    if getattr(args, "command", None) == "close":
+        os.environ["ECC_ACTION"] = "close"
+
+
+def report_devices(args: argparse.Namespace) -> int:
+    """Ask the engine what it can see, so --gpu and --backend can be chosen.
+
+    The engine's --probe prints one JSON object: the compiled backends, the CPU
+    thread count, how many CUDA devices are visible and the Metal devices by
+    name. Metal device order is the order --gpu indexes.
+    """
+    import subprocess
+
+    engine = args.engine or os.environ.get("ECC_GENERIC_ENGINE")
+    if not engine:
+        raise preflight.ConfigurationError(
+            "no engine to ask: pass --engine PATH or set ECC_GENERIC_ENGINE",
+            preflight.EXIT_USAGE,
+            remedy="a native install points ECC_GENERIC_ENGINE at its own engine")
+    try:
+        probe = subprocess.run([engine, "--probe"], capture_output=True, text=True, timeout=120)
+    except OSError as exc:
+        raise preflight.ConfigurationError(
+            f"cannot run {engine}: {exc.strerror}", preflight.EXIT_USAGE) from None
+    if probe.returncode != 0:
+        raise preflight.ConfigurationError(
+            f"{engine} --probe failed: {probe.stderr.strip() or probe.returncode}",
+            preflight.EXIT_USAGE)
+    if args.json:
+        print(probe.stdout.strip(), flush=True)
+        return 0
+    try:
+        seen = json.loads(probe.stdout)
+    except ValueError:
+        raise preflight.ConfigurationError(
+            f"{engine} --probe did not print JSON", preflight.EXIT_USAGE) from None
+
+    backends = seen.get("backends") or []
+    print(f"engine   {engine}")
+    print(f"backends {', '.join(backends) if backends else 'none reported'}")
+    threads = seen.get("cpu_threads")
+    if threads is not None:
+        openmp = "" if seen.get("openmp", True) else " (built without OpenMP)"
+        print(f"cpu      {threads} threads{openmp}  --backend cpu [--threads N]")
+    cuda = seen.get("cuda_devices")
+    if cuda is not None:
+        if cuda:
+            print(f"cuda     {cuda} device{'s' if cuda != 1 else ''}, indexes "
+                  f"{', '.join(str(i) for i in range(cuda))}  --backend cuda --gpu N")
+        else:
+            print("cuda     compiled in, no device visible")
+    metal = seen.get("metal_devices")
+    if metal is not None:
+        if metal:
+            for index, name in enumerate(metal):
+                print(f"metal    --gpu {index}  {name}")
+        else:
+            print("metal    compiled in, no device visible")
+    if cuda is None and metal is None:
+        print("no GPU backend is compiled into this engine")
+    return 0
 
 
 def state_directory() -> Path:
@@ -190,7 +315,11 @@ def main() -> int:
 
 if __name__ == "__main__":
     try:
-        arguments = build_parser().parse_args(normalise(sys.argv[1:]))
+        parser = build_parser()
+        arguments = parser.parse_args(normalise(sys.argv[1:]))
+        if arguments.command == "devices":
+            raise SystemExit(report_devices(arguments))
+        check_ranges(arguments, parser)
         apply_settings(arguments)
         if arguments.command == "check":
             from generic.check import worker_main
