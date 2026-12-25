@@ -555,7 +555,8 @@ def test_worker_image_allowlist_keeps_the_old_ghcr_owner(monkeypatch, owner, acc
     from ecc_challenges.settings import Settings
 
     env = {"DATABASE_URL": "postgresql://unused", "ECC_BUCKET": "b", "AUDIT_QUEUE_URL": "a", "INDEX_QUEUE_URL": "i",
-           "GITHUB_CLIENT_ID": "id", "GITHUB_CLIENT_SECRET": "secret", "KEY_PEPPER": "p" * 32,
+           "GITHUB_CLIENT_ID": "Iv23liLOCALSTACK0000", "GITHUB_CLIENT_SECRET": "c" * 40,
+           "KEY_PEPPER": "p" * 32,
            "SESSION_SECRET": "s" * 32,
            "PUBLIC_WORKER_IMAGE": f"ghcr.io/{owner}/ecc-challenges-worker@sha256:" + "a" * 64,
            "PUBLIC_CPU_WORKER_IMAGE": f"ghcr.io/{owner}/ecc-challenges-worker-cpu@sha256:" + "b" * 64}
@@ -566,3 +567,62 @@ def test_worker_image_allowlist_keeps_the_old_ghcr_owner(monkeypatch, owner, acc
     else:
         with pytest.raises(ValueError, match="PUBLIC_WORKER_IMAGE"):
             Settings.from_env()
+
+
+def _web_env(**overrides):
+    env = {"DATABASE_URL": "postgresql://unused", "ECC_BUCKET": "b", "AUDIT_QUEUE_URL": "a", "INDEX_QUEUE_URL": "i",
+           "GITHUB_CLIENT_ID": "Iv23lidHKj83gpKEi74i", "GITHUB_CLIENT_SECRET": "c" * 40,
+           "KEY_PEPPER": "p" * 32, "SESSION_SECRET": "s" * 32,
+           "PUBLIC_WORKER_IMAGE": "ghcr.io/isogeny-labs/ecc-challenges-worker@sha256:" + "a" * 64}
+    env.update(overrides)
+    return env
+
+
+# A non-empty placeholder once reached production and sent contributors to
+# github.com/login/oauth/authorize?client_id=not-configured, so presence alone
+# is not enough: the value has to look like a client ID.
+@pytest.mark.parametrize("client_id, accepted", [
+    ("Iv23lidHKj83gpKEi74i", True),
+    ("Ov23liABCDEFGHIJKLMN", True),
+    ("Iv1.0123456789abcdef", True),
+    ("not-configured", False),
+    ("local-not-configured", False),
+    ("changeme", False),
+    ("", False),
+])
+def test_github_client_id_must_look_like_a_client_id(monkeypatch, client_id, accepted):
+    from ecc_challenges.settings import Settings
+
+    for name, value in _web_env(GITHUB_CLIENT_ID=client_id).items():
+        monkeypatch.setenv(name, value)
+    if accepted:
+        assert Settings.from_env().github_client_id == client_id
+    else:
+        with pytest.raises(ValueError, match="GITHUB_CLIENT_ID|github_client_id"):
+            Settings.from_env()
+
+
+@pytest.mark.parametrize("client_secret, accepted", [
+    ("c" * 40, True),
+    ("not-configured", False),
+    ("local-not-configured", False),
+    ("", False),
+])
+def test_github_client_secret_rejects_short_placeholders(monkeypatch, client_secret, accepted):
+    from ecc_challenges.settings import Settings
+
+    for name, value in _web_env(GITHUB_CLIENT_SECRET=client_secret).items():
+        monkeypatch.setenv(name, value)
+    if accepted:
+        assert Settings.from_env().github_client_secret == client_secret
+    else:
+        with pytest.raises(ValueError, match="GITHUB_CLIENT_SECRET|github_client_secret"):
+            Settings.from_env()
+
+
+def test_worker_settings_do_not_require_github_credentials(monkeypatch):
+    from ecc_challenges.settings import Settings
+
+    for name, value in _web_env(GITHUB_CLIENT_ID="", GITHUB_CLIENT_SECRET="").items():
+        monkeypatch.setenv(name, value)
+    assert Settings.from_env(web=False).github_client_id == ""
