@@ -115,15 +115,13 @@ number is refused before any work begins, with exit code 10.
 
 Both installers read `ECC_CAMPAIGN` (default `eccp-131`) from the environment, for
 example `curl -fsSL https://ecc-challenges.com/install.sh | ECC_CAMPAIGN=ecc2-131 sh`,
-and print the command that starts the worker again. They also read
-`ECC_API_KEY`: when it is set the installer validates the key, saves it to the
-key file (replacing a stale one) and removes it from the environment before
-the worker starts, so no prompt is needed. The dashboard shows such a
-copy-ready command, with the key filled in, right after it creates a key. A
-key file that does not have the shape of a key is replaced after a prompt
-instead of being handed to the worker. They wrap the
-`deploy/native` installers described below; the scripts are in
-`src/ecc_challenges/install/`. Run the same command to update.
+validate the saved API key against the gateway's key format, and install the
+worker as a per-user service (launchd on macOS, systemd `--user` on Linux),
+printing the short commands to start, stop and read its logs. Where the
+platform has no user service manager they print the command that starts the
+worker in the foreground instead. They wrap the `deploy/native` installers
+described below; the scripts are in `src/ecc_challenges/install/`. Run the
+same command to update.
 
 If a coding agent is helping you, use [agent setup](agents.md) and give it
 the [worker skill](https://ecc-challenges.com/skill.md). It picks the

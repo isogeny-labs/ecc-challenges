@@ -72,31 +72,36 @@ try {
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 }
 
-# The worker checks the same shape: ecc1_, 24 hex digits, _, 43 URL-safe characters.
-$keyShape = '^ecc1_[0-9a-f]{24}_[A-Za-z0-9_-]{43}$'
-function Save-Key([string]$Key) {
-    New-Item -ItemType Directory -Force (Split-Path $keyFile) | Out-Null
-    [IO.File]::WriteAllText($keyFile, "$Key`n", [Text.Encoding]::ASCII)
-    & icacls $keyFile /inheritance:r /grant:r "${env:USERNAME}:F" | Out-Null
-    Say "saved the key to $keyFile"
+# Keys are shown once, so a file that does not hold the exact 73-character
+# shape is a truncated or mistyped copy. Name the defect here instead of
+# letting the worker die with a ValueError at the first start. The pattern is
+# the key wire format of src/ecc_challenges/security.py; the drift test in
+# tests/test_installer.py keeps this copy in step with it.
+$keyPattern = '^ecc1_[0-9a-f]{24}_[A-Za-z0-9_-]{43}$'
+$needKey = $true
+if (Test-Path $keyFile) {
+    $saved = (Get-Content $keyFile -Raw).Trim()
+    if ($saved -cmatch $keyPattern) {
+        $needKey = $false
+    } else {
+        $why = if (-not $saved) { 'the key file is empty' }
+               elseif (-not $saved.StartsWith('ecc1_')) { 'it does not start with ecc1_' }
+               elseif ($saved.Length -ne 73) { "it has $($saved.Length) characters; a key has exactly 73" }
+               else { 'it has the wrong characters; a key is ecc1_ + 24 hex digits + _ + 43 urlsafe characters' }
+        Say "the saved key in $keyFile is not valid: $why"
+    }
 }
-$haveKey = (Test-Path $keyFile) -and (Get-Item $keyFile).Length -and
-    (([IO.File]::ReadAllText($keyFile) -replace '\s', '') -cmatch $keyShape)
-if ($env:ECC_API_KEY) {
-    # Copy-ready command from the dashboard: save the key, then hand the worker
-    # the file only (it refuses a key given both ways).
-    $key = $env:ECC_API_KEY -replace '\s', ''
-    if ($key -cnotmatch $keyShape) { throw "ECC_API_KEY is not a valid API key (ecc1_..., 72 characters); copy it again from $api/dashboard" }
-    Save-Key $key
-    Remove-Item Env:ECC_API_KEY
-} elseif (-not $haveKey) {
-    if ((Test-Path $keyFile) -and (Get-Item $keyFile).Length) { Say "the key in $keyFile is not valid; it will be replaced" }
+if ($needKey) {
     Say "paste the API key from $api/dashboard (input is hidden), then press Enter"
     $secure = Read-Host -AsSecureString 'API key'
     $key = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)).Trim()
-    if ($key -notlike 'ecc1_*') { throw "that doesn't look like an API key (they start with ecc1_)" }
-    if ($key -cnotmatch $keyShape) { throw "that key is incomplete (ecc1_..., 72 characters); copy it again from $api/dashboard" }
-    Save-Key $key
+    if ($key -cnotmatch $keyPattern) {
+        throw "that key is not valid (a key is 73 characters: ecc1_ + 24 hex + _ + 43); copy the whole key from $api/dashboard"
+    }
+    New-Item -ItemType Directory -Force (Split-Path $keyFile) | Out-Null
+    [IO.File]::WriteAllText($keyFile, "$key`n", [Text.Encoding]::ASCII)
+    & icacls $keyFile /inheritance:r /grant:r "${env:USERNAME}:F" | Out-Null
+    Say "saved the key to $keyFile"
 }
 
 New-Item -ItemType Directory -Force $state | Out-Null
