@@ -25,13 +25,8 @@ routes answer 410) and its archive is read-only.
 
 ## Quickest start
 
-If a coding agent is helping you, use [agent setup](agents.md) and give it
-the [worker skill](https://ecc-challenges.com/skill.md). It picks the
-machine, installs prerequisites, handles private key entry and persistent
-state, and checks worker health. If Docker, Python or build tools are missing,
-start with [installing prerequisites](../skills/ecc-challenges-worker/references/prerequisites.md).
-
-On a Mac or a Linux machine without Docker, one command downloads the source,
+The [install page](https://ecc-challenges.com/install) has the short version
+of this section for each system. On a Mac or a Linux machine without Docker, one command downloads the source,
 builds the native worker into `~/.local/ecc-challenges`, asks for your API key
 and offers to start the worker:
 
@@ -129,6 +124,12 @@ key file that does not have the shape of a key is replaced after a prompt
 instead of being handed to the worker. They wrap the
 `deploy/native` installers described below; the scripts are in
 `src/ecc_challenges/install/`. Run the same command to update.
+
+If a coding agent is helping you, use [agent setup](agents.md) and give it
+the [worker skill](https://ecc-challenges.com/skill.md). It picks the
+machine, installs prerequisites, handles private key entry and persistent
+state, and checks worker health. If Docker, Python or build tools are missing,
+start with [installing prerequisites](../skills/ecc-challenges-worker/references/prerequisites.md).
 
 ## Before you start
 
@@ -487,17 +488,14 @@ systemd and Kubernetes recipes, which pass configuration as variables.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `ECC_CAMPAIGN` | set by the installers, dashboard commands and recipes, usually `eccp-131`; if unset, current images use `ecc2k-130` | Curve ID from the catalog (`--campaign`) |
-| `ECC_BACKEND` | `auto` (CPU-only image: `cpu`) | `cuda`, `metal`, `cpu`, or `auto` (Metal on a Mac whose engine sees a Metal device, CUDA when `nvidia-smi` sees a GPU, else CPU) (`--backend`) |
-| `ECC_GPU` | unset | GPU index for this worker (CUDA device, or Metal device from `generic-engine --probe`) (`--gpu`) |
-| `OMP_NUM_THREADS` | all available cores | CPU engine threads (also honored by builds without OpenMP) (`--threads`) |
-| `ECC_LANES` | GPU (CUDA, Metal) 64, CPU 4 × threads; ECC2-131 and ECCp-131 (walk 4): GPU 4096, CPU 32 × threads | Parallel walks. Fixed for a run once it starts (`--lanes`) |
-| `ECC_STEPS_PER_ROUND` | 256; ECC2-131 and ECCp-131 (walk 4): 4096 | Steps between checkpoints. Fixed for a run once it starts (`--steps-per-round`) |
-| `ECC_WALK` | the challenge's own default | `v2`, the adding walk, or `negation`, the generic negation walk (`--walk`, `--algorithm`) |
-| `ECC_GENERIC_ENGINE` | set by the installers and images | The engine binary to walk with (`--engine`) |
-| `ECC_STATE_DIR` | `/data` | Persistent state directory (`--state-dir`) |
-| `ECC_STATE_ROOT` | unset; the native installers set it to `~/ecc-data` | Parent for per-challenge state directories, used only when `ECC_STATE_DIR` is unset |
-| `ECC_API_KEY_FILE` | `/run/secrets/ecc_api_key` | Key file (`--key-file`) |
+| `ECC_CAMPAIGN` | set by the installers, dashboard commands and recipes, usually `eccp-131`; if unset, a new protocol 2 state directory starts on `eccp-131` and a protocol 1 (`ECC_PROTOCOL=1`) worker on `ecc2k-130` | Curve ID from the catalog |
+| `ECC_BACKEND` | `auto` (CPU-only image: `cpu`) | `cuda`, `metal`, `cpu`, or `auto` (Metal on a Mac whose engine sees a Metal device, CUDA when `nvidia-smi` sees a GPU, else CPU) |
+| `ECC_GPU` | unset | GPU index for this worker (CUDA device, or Metal device from `generic-engine --probe`) |
+| `OMP_NUM_THREADS` | all available cores | CPU engine threads (also honored by builds without OpenMP) |
+| `ECC_LANES` | GPU (CUDA, Metal) 64, CPU 4 × threads; ECC2-131 and ECCp-131 (walk 4): GPU 4096, CPU 32 × threads | Parallel walks. Fixed for a run once it starts |
+| `ECC_STEPS_PER_ROUND` | 256; ECC2-131 and ECCp-131 (walk 4): 4096 | Steps between checkpoints. Fixed for a run once it starts |
+| `ECC_STATE_DIR` | `/data` | Persistent state directory |
+| `ECC_API_KEY_FILE` | `/run/secrets/ecc_api_key` | Key file |
 | `ECC_API_KEY` | unset | Key as an environment variable instead of a file |
 | `ECC_PROTOCOL` | `2` | The only accepted value; `1` (the retired ECC2K-130 sigma walk) exits with `configuration_invalid` |
 | `ECC_ACTION` | `work` | `close` retires the run in this state directory (the `close` command) |

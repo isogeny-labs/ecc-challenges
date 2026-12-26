@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException
 
@@ -31,6 +31,24 @@ def create_pages_router(templates: Jinja2Templates) -> APIRouter:
         if document is None:
             raise HTTPException(404)
         return templates.TemplateResponse(request, "document.html", {"document": document}, headers=headers)
+
+    @router.get("/install", response_class=HTMLResponse)
+    async def install_page(request: Request):
+        settings = getattr(request.app.state, "settings", None)
+        agent = request.headers.get("user-agent", "")
+        client_os = ("windows" if "Windows" in agent
+                     else "macos" if "Macintosh" in agent or "Mac OS X" in agent else "linux")
+        return templates.TemplateResponse(request, "install.html", {
+            "signed_in": bool(request.session.get("github_id")),
+            "client_os": client_os,
+            "worker_image": getattr(settings, "public_worker_image", ""),
+        }, headers={"Cache-Control": "private, no-store"})
+
+    @router.get("/download")
+    @router.get("/setup")
+    @router.get("/get-started")
+    async def install_alias():
+        return RedirectResponse("/install", status_code=308)
 
     @router.get("/help", response_class=HTMLResponse)
     async def help_page(request: Request):

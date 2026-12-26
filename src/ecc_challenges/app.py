@@ -199,6 +199,7 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
     app.add_middleware(SessionMiddleware, secret_key=settings.session_secret,
                        session_cookie="ecc_session", https_only=True, same_site="lax", max_age=86400)
     app.state.service = service
+    app.state.settings = settings
     app.state.oauth = oauth
     app.state.status_reader = status_reader
     app.state.leaderboard_reader = leaderboard_reader

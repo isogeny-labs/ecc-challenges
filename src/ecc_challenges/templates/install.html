@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}Install a worker · ECC Challenges{% endblock %}
+{% block description %}Install the ECC Challenges worker on Linux, macOS or Windows with one command, or run it in Docker. Sign in, create a key, start the worker.{% endblock %}
+{% block content %}
+<h1>Install a worker</h1>
+<p class="lead">One program walks one curve and uploads the distinguished points it finds. Install it on a laptop, a server or a rented GPU; it keeps its data directory and needs only outbound HTTPS.</p>
+
+<ol class="steps gap-bottom">
+  <li><h3>Get a key</h3><p><a href="{% if signed_in %}/dashboard{% else %}/auth/github{% endif %}">{% if signed_in %}Open your dashboard{% else %}Sign in with GitHub{% endif %}</a> and create an API key. The installer asks for it once and saves it where only you can read it.</p></li>
+  <li><h3>Run one command</h3><p>Pick your system below. The command downloads the worker, builds it for your machine and offers to start it on the default challenge, ECCp-131.</p></li>
+  <li><h3>Watch it work</h3><p>Your <a href="/dashboard">dashboard</a> shows each run's health and uploads; the <a href="/status">status page</a> shows every challenge. Stop with Ctrl-C and run the printed command to resume.</p></li>
+</ol>
+
+<div class="os-tabs" id="systems">
+  {% for id, name in [("linux", "Linux"), ("macos", "macOS"), ("windows", "Windows"), ("other", "Docker &amp; cloud")] %}
+  <input type="radio" name="os" id="os-{{ id }}"{% if id == client_os %} checked{% endif %}><label for="os-{{ id }}">{{ name|safe }}</label>
+  {% endfor %}
+
+  <div class="os-panel linux" id="linux">
+    <h3>Linux, x86-64 or arm64</h3>
+    <p class="muted">Runs on the CPU, or on an NVIDIA GPU when the CUDA toolkit (<code>nvcc</code>) is installed. Needs <code>curl</code>, Python 3.10 or newer and a C++ compiler.</p>
+<pre tabindex="0"><span class="c"># once: build tools (Debian/Ubuntu shown; the installer names them for other distributions)</span>
+sudo apt install -y curl python3 g++
+
+curl -fsSL https://ecc-challenges.com/install.sh | sh</pre>
+    <ul class="plain note">
+      <li>Installs to <code>~/.local/ecc-challenges</code> without root. Run the same command again to update.</li>
+      <li>Another challenge: <code>curl -fsSL https://ecc-challenges.com/install.sh | ECC_CAMPAIGN=ecc2-131 sh</code>.</li>
+      <li>To keep it running after you log out, use the <a href="/docs/running-a-worker#native-install-and-systemd">systemd unit</a>, or use Docker (next tab).</li>
+    </ul>
+  </div>
+
+  <div class="os-panel macos" id="macos">
+    <h3>macOS, Apple silicon or Intel</h3>
+    <p class="muted">The worker uses the Mac's GPU through Metal. Needs the Xcode command line tools and Python 3.10 or newer; the <code>python3</code> that ships with macOS can be older.</p>
+<pre tabindex="0"><span class="c"># once: developer tools and a current Python</span>
+xcode-select --install
+brew install python
+
+curl -fsSL https://ecc-challenges.com/install.sh | sh</pre>
+    <ul class="plain note">
+      <li>Without Homebrew, install Python from <a href="https://www.python.org/downloads/macos/">python.org</a> instead.</li>
+      <li>To keep it running in the background, load the launchd agent the installer writes: see <a href="/docs/running-a-worker#macos">macOS setup</a>.</li>
+    </ul>
+  </div>
+
+  <div class="os-panel windows" id="windows">
+    <h3>Windows 10 or 11, x64 or ARM64</h3>
+    <p class="muted">Runs on the CPU, or on an NVIDIA GPU (x64) when the CUDA toolkit is installed. Needs Python 3.10 or newer, CMake and the Visual Studio C++ build tools. In PowerShell:</p>
+<pre tabindex="0"><span class="c"># once: Python, CMake and the C++ build tools</span>
+winget install -e --id Python.Python.3.12
+winget install -e --id Kitware.CMake
+winget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+
+<span class="c"># then, in a new PowerShell window</span>
+irm https://ecc-challenges.com/install.ps1 | iex</pre>
+    <ul class="plain note">
+      <li>Installs to <code>%LOCALAPPDATA%\ecc-challenges</code>. Run the same command again to update.</li>
+      <li>Another challenge: <code>$env:ECC_CAMPAIGN = 'ecc2-131'</code> before the <code>irm</code> line.</li>
+      <li>With Docker Desktop (WSL 2) and an NVIDIA GPU, you can instead run the Docker command from the next tab in an Ubuntu terminal.</li>
+    </ul>
+  </div>
+
+  <div class="os-panel other" id="docker">
+    <h3>Docker, on a server or a cloud GPU</h3>
+    <p class="muted">Save your key to <code>~/.config/ecc-challenges/api-key</code> first. The image runs all 24 challenges on the CPU; add <code>--gpus all</code> for an NVIDIA GPU (driver R580 or newer).</p>
+<pre tabindex="0">CAMPAIGN=eccp-131
+mkdir -p "$PWD/ecc-data-$CAMPAIGN"
+
+docker run -d --name "ecc-$CAMPAIGN" --stop-timeout 120 --restart unless-stopped \
+  --user "$(id -u):$(id -g)" \
+  -e ECC_PROTOCOL=2 -e ECC_CAMPAIGN="$CAMPAIGN" \
+  -e ECC_API_URL=https://ecc-challenges.com \
+  -v "$HOME/.config/ecc-challenges/api-key:/run/secrets/ecc_api_key:ro" \
+  -v "$PWD/ecc-data-$CAMPAIGN:/data" \
+  {{ worker_image or "public.ecr.aws/o1a3z1g6/ecc-challenges-worker:latest" }}
+
+docker logs --tail 100 -f "ecc-$CAMPAIGN"</pre>
+    <ul class="plain note">
+      <li>Your <a href="/dashboard">dashboard</a> builds this command for the challenge you choose, including the GPU and arm64 variants.</li>
+      <li>Pause with <code>docker stop</code> and resume the same container with <code>docker start</code>; keep its data directory.</li>
+      <li>Long-running setups: <a href="/docs/running-a-worker#docker-compose">Docker Compose</a>, <a href="/docs/running-a-worker#kubernetes">Kubernetes</a>, <a href="/docs/running-a-worker#podman">Podman</a>, <a href="/docs/running-a-worker#apptainer-and-slurm">Slurm</a> and <a href="/docs/modal-workers">Modal or RunPod</a>.</li>
+    </ul>
+  </div>
+</div>
+
+<section class="section two">
+  <div>
+    <h2>Rules that every setup follows</h2>
+    <ul class="plain">
+      <li><strong>One data directory per worker</strong>, kept for the life of the run. It holds the run ID and checkpoint. Never share it between workers or wipe it while a run is active.</li>
+      <li><strong>Stop gently.</strong> Ctrl-C, SIGTERM or <code>docker stop</code> lets the worker finish its round, upload and save; allow up to two minutes.</li>
+      <li><strong>Resume with the same command and directory.</strong> The run keeps its identity and its points.</li>
+      <li><strong>Up to 8 active runs per account.</strong> Run one worker per GPU, or one per machine on CPUs.</li>
+    </ul>
+  </div>
+  <div class="panel">
+    <h3>Something not working?</h3>
+    <p class="muted"><a href="/help">Help</a> covers rejected keys, stalled uploads and runs that will not resume. <a href="/docs/running-a-worker">Running a worker</a> has every recipe in full, and a coding agent can do the setup for you with the <a href="/docs/agents">worker skill</a>.</p>
+    <p class="muted">The installers are plain scripts you can read first: <a href="/install.sh">install.sh</a> and <a href="/install.ps1">install.ps1</a>.</p>
+  </div>
+</section>
+{% endblock %}
