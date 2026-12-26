@@ -10,3 +10,11 @@
 {% macro key() -%}
 <p class="note names-key"><strong>Reading the names.</strong> ECC2K is a Koblitz curve, also called an anomalous binary curve; ECC2 is a randomly chosen curve over a binary field GF(2<sup>m</sup>); ECCp is a randomly chosen curve over a prime field GF(p). The number is roughly the size in bits of the group being attacked, so challenges are grouped by field size: ECC2K-130, ECC2-131 and ECCp-131 are the three 131-bit curves. Koblitz curves are the easiest of each size, because the Frobenius map lets rho skip work.</p>
 {%- endmacro %}
+
+{% macro symbol(challenge) -%}
+<svg viewBox="0 0 20 20" aria-hidden="true">
+  {% if challenge.curve_type == "koblitz" %}<path d="M17 2C12 9 3 4 3 10s9 1 14 8"/><circle cx="12" cy="10" r="1"/>
+  {% elif challenge.curve_type == "binary" %}<path d="M17 3C13 12 11 6 6 6s-5 11 0 11 7-12 11-2"/>
+  {% else %}<path d="M17 2C14 6 10 7 10 10s4 4 7 8"/><circle cx="4" cy="10" r="2.5"/>{% endif %}
+</svg>
+{%- endmacro %}
