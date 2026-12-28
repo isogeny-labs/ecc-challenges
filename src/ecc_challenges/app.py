@@ -27,7 +27,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from .cache import Unavailable
 from .db import UNAVAILABLE, Database
 from .account_api import create_router as create_account_router
-from .catalog import BY_ID, CHALLENGES, SOURCE_DATE, SOURCE_URL
+from .catalog import BY_ID, CHALLENGE_NAMES, CHALLENGES, OPEN_CHALLENGE_IDS, OPEN_CHALLENGES, SOURCE_DATE, SOURCE_URL
 from .multicurve.instances import get_instance
 from .protocol import CAMPAIGN
 from .security import DEFAULT_KEY_SCOPE, KEY_SCOPES, new_csrf
@@ -372,13 +372,11 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
     @app.get("/leaderboard", response_class=HTMLResponse)
     async def leaderboard_page(request: Request):
         board = await snapshot_or_none(leaderboard_reader, "leaderboard")
-        open_challenges = [c for c in CHALLENGES if not c.solved_in_2009]
         return TEMPLATES.TemplateResponse(request, "leaderboard.html",
                                           {"board": board,
-                                           "names": {challenge.id: challenge.public()["name"]
-                                                     for challenge in CHALLENGES},
-                                           "open_ids": [c.id for c in open_challenges],
-                                           "open_total": len(open_challenges)},
+                                           "names": CHALLENGE_NAMES,
+                                           "open_ids": OPEN_CHALLENGE_IDS,
+                                           "open_total": len(OPEN_CHALLENGES)},
                                           headers={"Cache-Control": "public, max-age=60"})
 
     @app.get("/pollard-rho", response_class=HTMLResponse)
@@ -491,7 +489,7 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
              "leaderboard_visible": leaderboard_visible,
              "csrf": request.session["csrf"], "issued": issued, "activity": activity,
              "issued_scope": issued_scope,
-             "names": {challenge.id: challenge.public()["name"] for challenge in CHALLENGES},
+             "names": CHALLENGE_NAMES,
              "worker_image": settings.public_worker_image, "challenges": CHALLENGES,
              "cpu_worker_image": getattr(settings, "public_cpu_worker_image", ""),
              "multicurve_enabled": multicurve_enabled, "client_os": client_os(request),
@@ -513,7 +511,7 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
         run = await run_in_threadpool(service.worker_detail, account_id, protocol, run_id,
                                      include_generic=multicurve_enabled)
         return TEMPLATES.TemplateResponse(request, "worker.html",
-            {"run": run, "name": BY_ID[run["campaign"]].public()["name"],
+            {"run": run, "name": BY_ID[run["campaign"]].name,
              "live_as_of": datetime.now(timezone.utc).isoformat()},
             headers={"Cache-Control": "private, no-store"})
 

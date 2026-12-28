@@ -10,7 +10,7 @@ from psycopg import errors
 
 from .cache import LastGood
 from .catalog import CHALLENGES
-from .multicurve.codec import DEFAULT_WALKS, WALK_IDS, WALK_V2, expected_steps_log2
+from .multicurve.codec import DEFAULT_WALKS, WALK_IDS, WALK_V2, WALK_VERSION_BY_ID, expected_steps_log2
 from .multicurve.instances import get_instance
 from .protocol import CAMPAIGN, DP_WEIGHT, RECORD_BYTES
 from .work import SIGMA_DP_LOG2, Walk, progress, sigma_dp_log2, sigma_expected_log2
@@ -171,8 +171,7 @@ class StatusReader:
             # each stored namespace retains its own collision expectation.
             generic_walk = expected_steps_log2(order, DEFAULT_WALKS.get(challenge.id, WALK_V2))
             walks = [Walk(bits, points, recent, -bits, expected_steps_log2(
-                        order, next((version for version, identity in WALK_IDS.items()
-                                     if identity == walk_id), WALK_V2)))
+                        order, WALK_VERSION_BY_ID.get(walk_id, WALK_V2)))
                      for bits, points, recent, walk_id in work.get(challenge.id, ())]
             # Imported from the earlier private run (same DP32 walk); not in received_points.
             historical_points = int(historical["points"]) if legacy and historical else 0

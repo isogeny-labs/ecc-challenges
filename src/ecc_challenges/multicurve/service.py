@@ -83,7 +83,7 @@ class Service:
         except (KeyError, ValueError):
             raise Rejected(503, "assigned namespace is unavailable") from None
         if (ns.id != row["namespace_id"] or ns.record_bytes != row["record_bytes"]
-                or canonical(ns.public()) != canonical(row["manifest"])):
+                or ns._public_canonical != canonical(row["manifest"])):
             raise Rejected(503, "assigned namespace is unavailable")
         return row
 
@@ -154,7 +154,7 @@ class Service:
             """, (ns.id,)).fetchone()
             if (not stored or stored["campaign_id"] != campaign
                     or stored["record_bytes"] != ns.record_bytes
-                    or canonical(stored["manifest"]) != canonical(ns.public())):
+                    or canonical(stored["manifest"]) != ns._public_canonical):
                 raise Rejected(503, "namespace manifest conflict")
             run_id = uuid4()
             conn.execute("""

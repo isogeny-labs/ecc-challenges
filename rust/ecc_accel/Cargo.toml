@@ -1,0 +1,15 @@
+[package]
+name = "ecc_accel"
+version = "0.1.0"
+edition = "2021"
+description = "Zero-dependency native Rust accelerator for ECC Challenges batch verification, point indexing, and pool replay"
+
+[lib]
+name = "ecc_accel"
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

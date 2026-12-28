@@ -25,6 +25,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass, field
 
+from . import _rust_accel
 from .ec import Curve, Point
 
 SPEC_VERSION = "eccpool-walk-v1"
@@ -70,6 +71,12 @@ class WalkSpec:
                 raise ValueError("degenerate multiplier; change the salt")
             self._mults.append((c, d, R))
         self._dp_mask = (1 << self.dp_bits) - 1
+        fb = self.curve.field_bytes
+        self._field_bytes = fb
+        self._mults_packed = b"".join(
+            R[0].to_bytes(fb, "big") + R[1].to_bytes(fb, "big")
+            for _, _, R in self._mults
+        )
 
     @property
     def multipliers(self) -> list[tuple[int, int, tuple[int, int]]]:
@@ -141,12 +148,25 @@ def run_walk(spec: WalkSpec, key_id: str, nonce: str) -> WalkResult | None:
 def replay_segment(spec: WalkSpec, P: tuple[int, int], steps: int,
                    expect_dp_at_end: bool) -> tuple[Point, str | None]:
     """Walk ``steps`` steps from P. Returns (end point, error or None)."""
+    rh = spec.curve._rust_handle_for_q(spec.Q)
+    if rh >= 0 and steps >= 0:
+        handled, end_pt, err = _rust_accel.replay_segment(
+            rh, spec.dp_bits, spec.r, spec._mults_packed,
+            spec._field_bytes, P, steps, expect_dp_at_end,
+        )
+        if handled:
+            return end_pt, err
+    mults = spec._mults
+    add = spec.curve.add
+    mask = spec._dp_mask
+    shift = spec.dp_bits
+    rmask = spec.r - 1
     for i in range(1, steps + 1):
-        P = spec.step(P)
+        P = add(P, mults[(P[0] >> shift) & rmask][2])
         if P is None:
             return None, "walk hit the point at infinity"
-        if spec.is_dp(P) and i < steps:
+        if (P[0] & mask) == 0 and i < steps:
             return P, f"distinguished point reached early (step {i} of {steps})"
-    if expect_dp_at_end and not spec.is_dp(P):
+    if expect_dp_at_end and (P[0] & mask) != 0:
         return P, "segment end is not distinguished"
     return P, None

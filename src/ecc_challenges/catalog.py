@@ -6,7 +6,8 @@ does not infer a challenge's current solution status from that old snapshot.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
+from functools import cached_property
 from math import log2
 
 from .protocol import CAMPAIGN, WALK_ID
@@ -51,25 +52,53 @@ class Challenge:
         return CURVE_TYPES[self.curve_type]["label"]
 
     @property
+    def name(self) -> str:
+        return self.id.upper() if self.field != "prime" else "ECCp-" + self.id.rsplit("-", 1)[1]
+
+    @property
     def estimated_operations_log2(self) -> float | None:
         """Certicom's estimate as a power of two, which is how the site shows it."""
         return round(log2(float(self.estimated_operations_2009)), 2) if self.estimated_operations_2009 else None
 
+    @cached_property
+    def _base_public(self) -> dict:
+        return {
+            "id": self.id,
+            "field": self.field,
+            "field_bits": self.field_bits,
+            "level": self.level,
+            "solved_in_2009": self.solved_in_2009,
+            "estimated_operations_2009": self.estimated_operations_2009,
+            "contribution": self.contribution,
+            "walk_id": self.walk_id,
+            "name": self.name,
+            "estimated_operations_2009_log2": self.estimated_operations_log2,
+            "curve_type": self.curve_type,
+            "curve_label": self.curve_label,
+            "family_order": self.family_order,
+            "source_url": SOURCE_URL,
+            "source_date": SOURCE_DATE,
+        }
+
+    @cached_property
+    def _multicurve_public(self) -> dict:
+        from .multicurve.codec import namespace
+        ns = namespace(self.id)
+        return {
+            **self._base_public,
+            "contribution": self.contribution if self.id == CAMPAIGN else "generic_cpu_cuda_v2",
+            "protocols": (1, 2) if self.id == CAMPAIGN else (2,),
+            "namespace_id": ns.id,
+            "instance_sha256": ns.instance.instance_sha256,
+            "generic_walk_id": ns.walk["id"],
+            "record_bytes": ns.record_bytes,
+        }
+
     def public(self, multicurve_enabled: bool = False) -> dict:
-        value = {**asdict(self), "name": self.id.upper() if self.field != "prime" else
-                "ECCp-" + self.id.rsplit("-", 1)[1],
-                "estimated_operations_2009_log2": self.estimated_operations_log2,
-                "curve_type": self.curve_type, "curve_label": self.curve_label,
-                "family_order": self.family_order,
-                "source_url": SOURCE_URL, "source_date": SOURCE_DATE}
         if multicurve_enabled:
-            from .multicurve.codec import namespace
-            ns = namespace(self.id)
-            value.update(contribution=self.contribution if self.id == CAMPAIGN else "generic_cpu_cuda_v2",
-                         protocols=[1, 2] if self.id == CAMPAIGN else [2],
-                         namespace_id=ns.id, instance_sha256=ns.instance.instance_sha256,
-                         generic_walk_id=ns.walk["id"], record_bytes=ns.record_bytes)
-        return value
+            base = self._multicurve_public
+            return {**base, "protocols": list(base["protocols"])}
+        return dict(self._base_public)
 
 
 def _challenge(name: str, field: str, bits: int, level: str, solved: bool = False,
@@ -113,5 +142,8 @@ CHALLENGES = (
 )
 
 BY_ID = {challenge.id: challenge for challenge in CHALLENGES}
+CHALLENGE_NAMES = {challenge.id: challenge.name for challenge in CHALLENGES}
+OPEN_CHALLENGES = tuple(challenge for challenge in CHALLENGES if not challenge.solved_in_2009)
+OPEN_CHALLENGE_IDS = [challenge.id for challenge in OPEN_CHALLENGES]
 assert len(CHALLENGES) == len(BY_ID) == 24
 assert {challenge.id for challenge in CHALLENGES if challenge.contribution != "not_integrated"} == {CAMPAIGN}

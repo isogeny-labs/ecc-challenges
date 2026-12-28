@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from . import _rust_accel
+
 Point = tuple[int, int] | None
 
 
@@ -26,6 +28,93 @@ class Curve:
     @property
     def G(self) -> tuple[int, int]:
         return (self.gx, self.gy)
+
+    @property
+    def field_bytes(self) -> int:
+        return max(1, (self.p.bit_length() + 7) // 8)
+
+    def _rust_handle_for_q(self, Q: Point) -> int:
+        if Q is None or _rust_accel.get_lib() is None:
+            return -1
+        cache = self.__dict__.get("_q_handles")
+        if cache is None:
+            cache = {}
+            object.__setattr__(self, "_q_handles", cache)
+        handle = cache.get(Q)
+        if handle is None:
+            handle = _rust_accel.register_prime_curve(self.p, self.a, self.b, self.n, self.G, Q)
+            cache[Q] = handle
+        return handle
+
+    def _jac_double(self, P: tuple[int, int, int] | None) -> tuple[int, int, int] | None:
+        if P is None:
+            return None
+        X1, Y1, Z1 = P
+        if Y1 == 0:
+            return None
+        p = self.p
+        YY = Y1 * Y1 % p
+        YYYY = YY * YY % p
+        S = 4 * X1 * YY % p
+        if Z1 == 1:
+            M = (3 * X1 * X1 + self.a) % p
+            Z3 = 2 * Y1 % p
+        else:
+            ZZ = Z1 * Z1 % p
+            M = (3 * X1 * X1 + self.a * (ZZ * ZZ % p)) % p
+            Z3 = 2 * Y1 * Z1 % p
+        if not Z3:
+            pow(2 * Y1, -1, p)
+        X3 = (M * M - 2 * S) % p
+        Y3 = (M * (S - X3) - 8 * YYYY) % p
+        return (X3, Y3, Z3)
+
+    def _jac_add_affine(self, P: tuple[int, int, int] | None, Q: Point) -> tuple[int, int, int] | None:
+        if Q is None:
+            return P
+        if P is None:
+            return (Q[0], Q[1], 1)
+        p = self.p
+        X1, Y1, Z1 = P
+        x2, y2 = Q
+        if Z1 == 1:
+            H = (x2 - X1) % p
+            R = (y2 - Y1) % p
+            if H == 0:
+                return self._jac_double(P) if R == 0 else None
+            HH = H * H % p
+            HHH = H * HH % p
+            V = X1 * HH % p
+            X3 = (R * R - HHH - 2 * V) % p
+            Y3 = (R * (V - X3) - Y1 * HHH) % p
+            return (X3, Y3, H)
+        Z1Z1 = Z1 * Z1 % p
+        U2 = x2 * Z1Z1 % p
+        S2 = y2 * Z1 * Z1Z1 % p
+        H = (U2 - X1) % p
+        R = (S2 - Y1) % p
+        if H == 0:
+            return self._jac_double((x2, y2, 1)) if R == 0 else None
+        Z3 = Z1 * H % p
+        if not Z3:
+            pow(H, -1, p)
+        HH = H * H % p
+        HHH = H * HH % p
+        V = X1 * HH % p
+        X3 = (R * R - HHH - 2 * V) % p
+        Y3 = (R * (V - X3) - Y1 * HHH) % p
+        return (X3, Y3, Z3)
+
+    def _jac_to_affine(self, P: tuple[int, int, int] | None) -> Point:
+        if P is None:
+            return None
+        X, Y, Z = P
+        if Z == 1:
+            return (X, Y)
+        p = self.p
+        zi = pow(Z, -1, p)
+        zi2 = zi * zi % p
+        return (X * zi2 % p, Y * zi2 * zi % p)
 
     def validate(self) -> None:
         """Raise ValueError unless this is a usable prime-order curve."""
@@ -72,45 +161,61 @@ class Curve:
 
     def mul(self, k: int, P: Point) -> Point:
         k %= self.n
-        R: Point = None
-        A = P
-        while k:
-            if k & 1:
-                R = self.add(R, A)
-            A = self.add(A, A)
-            k >>= 1
-        return R
+        if P is None or k == 0:
+            return None
+        rh = self._rust_handle_for_q(self.G)
+        if rh >= 0 and k.bit_length() <= 511 and self.on_curve(P):
+            return _rust_accel.curve_mul(rh, k, P, self.field_bytes)
+        return self.mul_raw(k, P)
 
     def mul2(self, a: int, b: int, Q: Point) -> Point:
         """a*G + b*Q (Shamir's trick)."""
         a %= self.n
         b %= self.n
+        if Q is None:
+            return self.mul(a, self.G)
+        rh = self._rust_handle_for_q(Q)
+        if rh >= 0:
+            return _rust_accel.curve_mul2(rh, a, b, self.field_bytes)
         GQ = self.add(self.G, Q)
-        R: Point = None
+        table = (None, self.G, Q, GQ)
+        R = None
         for i in range(max(a.bit_length(), b.bit_length()) - 1, -1, -1):
-            R = self.add(R, R)
-            bits = ((a >> i) & 1, (b >> i) & 1)
-            if bits == (1, 0):
-                R = self.add(R, self.G)
-            elif bits == (0, 1):
-                R = self.add(R, Q)
-            elif bits == (1, 1):
-                R = self.add(R, GQ)
-        return R
+            R = self._jac_double(R)
+            pt = table[((a >> i) & 1) | (((b >> i) & 1) << 1)]
+            if pt is not None:
+                R = self._jac_add_affine(R, pt)
+        return self._jac_to_affine(R)
+
+    def mul2_equals(self, a: int, b: int, Q: Point, target: Point) -> bool:
+        """Check whether a*G + b*Q == target without a final inversion."""
+        a %= self.n
+        b %= self.n
+        if Q is None or target is None:
+            return self.mul2(a, b, Q) == target
+        rh = self._rust_handle_for_q(Q)
+        if rh >= 0:
+            return _rust_accel.curve_mul2_equals(rh, a, b, target)
+        return self.mul2(a, b, Q) == target
 
     def in_subgroup(self, P: Point) -> bool:
         return P is not None and self.on_curve(P) and self.mul_raw(self.n, P) is None
 
     def mul_raw(self, k: int, P: Point) -> Point:
         """Scalar multiplication without reducing k mod n (for order checks)."""
-        R: Point = None
-        A = P
-        while k:
-            if k & 1:
-                R = self.add(R, A)
-            A = self.add(A, A)
-            k >>= 1
-        return R
+        if P is None or k == 0:
+            return None
+        if k < 0:
+            k, P = -k, self.neg(P)
+        rh = self._rust_handle_for_q(self.G)
+        if rh >= 0 and k.bit_length() <= 511 and self.on_curve(P):
+            return _rust_accel.curve_mul(rh, k, P, self.field_bytes)
+        acc: tuple[int, int, int] | None = (P[0], P[1], 1)
+        for shift in range(k.bit_length() - 2, -1, -1):
+            acc = self._jac_double(acc)
+            if (k >> shift) & 1:
+                acc = self._jac_add_affine(acc, P)
+        return self._jac_to_affine(acc)
 
     def sqrt(self, v: int) -> int | None:
         """A square root of v mod p, or None (Tonelli-Shanks)."""
