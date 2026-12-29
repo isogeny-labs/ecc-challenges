@@ -209,18 +209,32 @@ def test_work_is_estimated_from_stored_points_as_powers_of_two():
         assert "0.28%" in client.get("/challenges/ecc2k-130").text
 
 
-def test_pollard_rho_page_explains_the_walk_estimate_and_kernels():
+def test_algorithms_page_surveys_the_attacks_and_explains_the_walk_and_kernels():
     with TestClient(application(), base_url="https://ecc-challenges.com") as client:
-        page = client.get("/pollard-rho")
+        page = client.get("/algorithms")
         assert page.status_code == 200 and page.headers["cache-control"] == "private, max-age=300"
-        for anchor in ("problem", "rho", "parallel", "automorphisms", "walk", "estimate", "kernels", "checks"):
+        for anchor in ("problem", "landscape", "selection", "generic", "rho", "parallel",
+                       "automorphisms", "index-calculus", "transfers", "subexponential",
+                       "quantum", "frontier", "walk", "estimate", "kernels", "checks"):
             assert f'id="{anchor}"' in page.text and f'href="#{anchor}"' in page.text
+        # Every family named on the page, not rho alone.
+        for method in ("Baby-step giant-step", "Pohlig–Hellman", "Index calculus",
+                       "Weil descent", "MOV / Frey–Rück", "Anomalous curves",
+                       "Shor's algorithm", "Zhang", "Kiltz", "ePrint 2026/3187"):
+            assert method in page.text, method
         assert "clmad.lo.u64" in page.text and "Itoh–Tsujii" in page.text
         # The live figure for ECC2K-130 comes from the same snapshot as /status.
         assert "338,034,801 stored points" in page.text and "2<sup>56.74</sup>" in page.text
-        assert 'href="/pollard-rho"' in client.get("/").text
+        # The old path keeps working, and nothing links to it any more.
+        moved = client.get("/pollard-rho", follow_redirects=False)
+        assert moved.status_code == 301 and moved.headers["location"] == "/algorithms"
+        for path in ("/", "/status", "/leaderboard", "/sitemap.xml"):
+            body = client.get(path).text
+            assert "/pollard-rho" not in body and "/algorithms" in body, path
+        home = client.get("/").text
+        assert ">Algorithms</a>" in home and ">Pollard rho</a>" not in home
     with TestClient(application(FakeDB(historical=errors.InsufficientPrivilege("denied")))) as client:
-        assert client.get("/pollard-rho").status_code == 200
+        assert client.get("/algorithms").status_code == 200
 
 
 def test_progress_estimate_and_collision_probability():

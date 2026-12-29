@@ -42,7 +42,7 @@ def test_the_sitemap_lists_every_challenge_and_document_once(client):
         assert expected in paths, f"{challenge.id} is published but not advertised"
     for slug in DOCUMENTS:
         assert f"/docs/{slug}" in paths
-    for path in ("/", "/status", "/leaderboard", "/pollard-rho", "/help", "/docs"):
+    for path in ("/", "/status", "/leaderboard", "/algorithms", "/help", "/docs"):
         assert path in paths
 
 
@@ -66,7 +66,7 @@ def test_robots_points_at_the_sitemap_and_still_excludes_the_private_paths(clien
         assert f"Disallow: {part}" in robots.text
 
 
-@pytest.mark.parametrize("path", ["/", "/status", "/leaderboard", "/pollard-rho", "/help",
+@pytest.mark.parametrize("path", ["/", "/status", "/leaderboard", "/algorithms", "/help",
                                   "/docs", "/docs/contributing", "/challenges/eccp-131",
                                   "/results/ecc2k-95"])
 def test_a_page_names_one_canonical_url_without_the_query_string(client, path):

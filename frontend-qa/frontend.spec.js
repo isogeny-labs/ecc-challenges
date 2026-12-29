@@ -4,7 +4,7 @@ import axe from 'axe-core';
 const port = process.env.GITHUB_RUN_ID ? 12000 + Number(process.env.GITHUB_RUN_ID) % 30000 : 8765;
 const origin = `http://127.0.0.1:${port}`;
 const tag = 'https://www.googletagmanager.com/gtm.js?id=GTM-KTWXXVPF';
-const paths = ['/', '/status', '/leaderboard', '/pollard-rho', '/docs', '/docs/contributing', '/help', '/challenges/eccp-131', '/results/ecc2k-95'];
+const paths = ['/', '/status', '/leaderboard', '/algorithms', '/docs', '/docs/contributing', '/help', '/challenges/eccp-131', '/results/ecc2k-95'];
 
 test.beforeEach(async ({page, context}) => {
   const unexpected = [], tags = [];

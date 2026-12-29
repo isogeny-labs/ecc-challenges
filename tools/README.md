@@ -23,3 +23,28 @@ line: `metric, value, date, problem, unit, better, kind, label, source`.
   repository data from the working tree. The optional public gateway request
   has a 25-second total deadline, and an unavailable gateway does not block
   local exports.
+
+## Attack audit (`/algorithms`)
+
+`attack_audit.py` decides, from the pinned domain parameters of all 24
+challenges, which non-generic attack each curve admits: anomalous (#E = q, a
+total break), supersingular, a small embedding degree (MOV / Frey-Rück), and a
+proper subfield to run Weil descent in. `--write` stores the result in
+`src/ecc_challenges/attack_audit.json`, which the frontier table on
+`/algorithms` renders; `tests/test_attack_audit.py` recomputes it from the
+parameters at a cheap bound on every test run, so the stored file cannot drift.
+
+Searching the embedding degree to the default 2^20 takes a few seconds, which
+is why the page reads a stored result rather than computing one per request.
+The page may not claim a curve is out of reach of an attack that this script
+does not check.
+
+## Cost landscape figure (`/algorithms`)
+
+`algorithm_figures.py` prints the numbers behind the cost-versus-size chart,
+and with `--svg` the chart itself, for pasting into
+`src/ecc_challenges/templates/algorithms.html`. It plots exhaustive search, the
+square-root search Certicom's own estimates assume, and the leading term of
+each subexponential bound claimed in December 2026 — with the hidden constants
+dropped, which is why those lines are dashed and labelled as not a cost.
+Re-run it if the catalogue changes, and paste the new `<svg>` over the old one.

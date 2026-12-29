@@ -39,6 +39,14 @@ from .results import PUBLISHED_RESULTS, SOLVED_DATES, create_results_router
 from .leaderboard import LeaderboardReader
 from .pages import DOCUMENTS, create_pages_router
 
+#: Which non-generic attacks the pinned curve parameters admit, decided once by
+#: tools/attack_audit.py rather than at request time: searching the embedding
+#: degree to 2^20 on 24 curves takes seconds.  tests/test_attack_audit.py
+#: recomputes it at a small bound so the stored file cannot drift.
+_AUDIT = json.loads((Path(__file__).parent / "attack_audit.json").read_text(encoding="utf-8"))
+ATTACK_AUDIT = {row["id"]: row for row in _AUDIT["rows"]}
+ATTACK_AUDIT_MAX_K = _AUDIT["embedding_degree_searched_to"]
+
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 TEMPLATES.env.globals["level_labels"] = {"exercise": "Exercise", "level_i": "Level I", "level_ii": "Level II"}
 TEMPLATES.env.globals["solved_dates"] = SOLVED_DATES
@@ -319,7 +327,7 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
         a page that exists here exists because something in the application
         serves it. Private paths stay out, as they do in robots.txt.
         """
-        paths = ["/", "/status", "/leaderboard", "/pollard-rho", "/help", "/docs"]
+        paths = ["/", "/status", "/leaderboard", "/algorithms", "/help", "/docs"]
         paths += [f"/docs/{slug}" for slug in sorted(DOCUMENTS)]
         paths += [f"/{'results' if item.solved_in_2009 else 'challenges'}/{item.id}"
                   for item in CHALLENGES]
@@ -381,12 +389,19 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
                                            "open_total": len(open_challenges)},
                                           headers={"Cache-Control": "public, max-age=60"})
 
-    @app.get("/pollard-rho", response_class=HTMLResponse)
-    async def rho_page(request: Request):
+    @app.get("/algorithms", response_class=HTMLResponse)
+    async def algorithms_page(request: Request):
         snapshot = await snapshot_or_none(status_reader, "public status snapshot")
-        return TEMPLATES.TemplateResponse(request, "rho.html",
-                                          {"snapshot": snapshot, "catalog_source": SOURCE_URL},
+        return TEMPLATES.TemplateResponse(request, "algorithms.html",
+                                          {"snapshot": snapshot, "catalog_source": SOURCE_URL,
+                                           "challenges": CHALLENGES, "audit": ATTACK_AUDIT,
+                                           "audit_max_k": ATTACK_AUDIT_MAX_K},
                                           headers={"Cache-Control": "private, max-age=300"})
+
+    @app.get("/pollard-rho", include_in_schema=False)
+    async def rho_page():
+        """The page grew from rho alone to every ECDLP algorithm; keep old links alive."""
+        return RedirectResponse("/algorithms", status_code=301)
 
     @app.get("/challenges/{campaign_id}", response_class=HTMLResponse)
     async def challenge_page(request: Request, campaign_id: str):

@@ -19,7 +19,7 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#fcf9f5" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#161312" media="(prefers-color-scheme: dark)">
-  {% set page_description %}{% block description %}A distributed Pollard rho search on the 24 Certicom ECC challenges. Run a worker on a CPU or GPU and upload distinguished points.{% endblock %}{% endset %}
+  {% set page_description %}{% block description %}A distributed search for discrete logarithms on the 24 Certicom ECC challenges. Run a worker on a CPU or GPU and upload distinguished points.{% endblock %}{% endset %}
   <title>{% block title %}ECC Challenges{% endblock %}</title>
   <meta name="description" content="{{ page_description|trim }}">
   <meta property="og:type" content="website">
@@ -453,7 +453,7 @@
     <nav class="desktop-nav" aria-label="Main">
       <a href="/"{% if request.url.path == '/' %} aria-current="page"{% endif %}>Challenges</a>
       <a href="/#how">Take part</a>
-      <a href="/pollard-rho"{% if request.url.path == '/pollard-rho' %} aria-current="page"{% endif %}>Pollard rho</a>
+      <a href="/algorithms"{% if request.url.path == '/algorithms' %} aria-current="page"{% endif %}>Algorithms</a>
       <a href="/status"{% if request.url.path == '/status' %} aria-current="page"{% endif %}>Status</a>
       <a href="/leaderboard"{% if request.url.path == '/leaderboard' %} aria-current="page"{% endif %}>Leaderboard</a>
       <a href="/docs"{% if request.url.path.startswith('/docs') %} aria-current="page"{% endif %}>Docs</a>
@@ -465,7 +465,7 @@
         <a href="/"{% if request.url.path == '/' %} aria-current="page"{% endif %}>Challenges</a>
         <a href="/#how">Take part</a>
         <a href="/docs/agents">Set up with an agent</a>
-        <a href="/pollard-rho"{% if request.url.path == '/pollard-rho' %} aria-current="page"{% endif %}>Pollard rho</a>
+        <a href="/algorithms"{% if request.url.path == '/algorithms' %} aria-current="page"{% endif %}>Algorithms</a>
         <a href="/status"{% if request.url.path == '/status' %} aria-current="page"{% endif %}>Status</a>
         <a href="/leaderboard"{% if request.url.path == '/leaderboard' %} aria-current="page"{% endif %}>Leaderboard</a>
         <a href="/docs"{% if request.url.path.startswith('/docs') %} aria-current="page"{% endif %}>Docs</a>
@@ -478,7 +478,7 @@
     <span>ECC Challenges is open source. Results count only after independent verification.</span>
     <nav aria-label="Footer">
       <a href="/install">Install a worker</a>
-      <a href="/pollard-rho">Pollard rho and the kernels</a>
+      <a href="/algorithms">ECDLP algorithms</a>
       <a href="/docs">Documentation</a>
       <a href="/docs/contributing">Contributing</a>
       <a href="/help">Help</a>

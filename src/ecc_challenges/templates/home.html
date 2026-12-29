@@ -145,11 +145,11 @@
 <section class="section two" id="method">
   <div>
     <h2>How the search works</h2>
-    <p>Each challenge gives a curve, a base point G and a target point Q. The goal is the integer d with Q = dG. The Pollard rho method takes a pseudo-random walk on the curve where every point is a known combination aG + bQ. When two walks reach the same point, the two combinations give d.</p>
+    <p>Each challenge gives a curve, a base point G and a target point Q. The goal is the integer d with Q = dG. No published attack on these curves beats a square-root search, so the project runs one: a pseudo-random walk where every point is a known combination aG + bQ. When two walks reach the same point, the two combinations give d.</p>
     <p>Storing every step is impossible, so workers report only <em>distinguished points</em>: points with a rare property that is cheap to test, such as a low Hamming weight on ECC2K-130. Two walks that meet stay together and reach the same next distinguished point, so the server only has to compare those.</p>
     {% set k130 = challenges|selectattr("id", "equalto", "ecc2k-130")|first %}
     <p class="note">Expected work for ECC2K-130 is about {{ k130.estimated_operations_log2|pow2 }} curve operations ({{ k130.estimated_operations_2009 }}, Certicom's 2009 estimate).{% if flagship and flagship.estimated_work_log2 is not none %} The points stored so far, including the earlier private run's, represent about {{ flagship.estimated_work_log2|pow2 }} of them.{% endif %} At the 15.4 billion steps a second recorded for one RTX PRO 6000, that is about four GPU-years.</p>
-    <p><a href="/pollard-rho">How rho works, and how the GPU kernels make each step cheap</a></p>
+    <p><a href="/algorithms">Every known ECDLP algorithm, why none of them beats this one here, and how the GPU kernels make each step cheap</a></p>
   </div>
   <div class="panel">
     <h3>What gets checked</h3>
