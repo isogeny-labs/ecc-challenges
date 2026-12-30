@@ -113,16 +113,23 @@ State fresh_state(const Job& job, Rng& rng, const Point& G, const Point& Q,
 }
 
 int run_solve(Job job, unsigned mode, unsigned lanes, unsigned round_steps, unsigned dp_bits,
-              unsigned solves, std::uint64_t seed, unsigned first, std::uint64_t limit) {
+              unsigned solves, std::uint64_t seed, unsigned first, std::uint64_t limit,
+              bool use_job_q = false) {
     job.lanes = lanes; job.steps_per_round = round_steps; job.dp_bits = dp_bits;
     job.reserved = mode ? mode : 0;
     const Point G{job.gx, job.gy, 0};
     const std::uint64_t cap = 32ULL << dp_bits;
     for (unsigned i = first; i < first + solves; ++i) {
         Rng planted{seed * 1000003ULL + i * 2 + 1}, starts{seed * 7919ULL + i * 2};
-        const UInt384 d = random_below(planted, job.n, true);
-        const Point Q = mul(job, G, d);
-        job.qx = Q.x; job.qy = Q.y;
+        // use_job_q: attack the job's own Q and report the recovered scalar
+        // instead of planting a fresh target (known-answer challenge check).
+        UInt384 d{};
+        Point Q{job.qx, job.qy, 0};
+        if (!use_job_q) {
+            d = random_below(planted, job.n, true);
+            Q = mul(job, G, d);
+            job.qx = Q.x; job.qy = Q.y;
+        }
         std::vector<Lane> pool(lanes);
         std::uint64_t next_trail = 0;
         for (auto& lane : pool) lane.state = fresh_state(job, starts, G, Q, next_trail++, false);
@@ -165,7 +172,8 @@ int run_solve(Job job, unsigned mode, unsigned lanes, unsigned round_steps, unsi
                 UInt384 inverse{};
                 if (!inverse_mod(denominator, job.n, inverse)) { ++degenerate; continue; }
                 const UInt384 value = multiply_mod(subtract_mod(old.a, e.st.a, job.n), inverse, job.n);
-                ok = equal(value, d);
+                ok = use_job_q ? true : equal(value, d);
+                if (use_job_q) d = value;
                 if (!ok) wrong = hex(value);
                 done = true;
                 for (unsigned l = 0; l < lanes; ++l)
@@ -256,20 +264,30 @@ int run_addtime(const Job& job, std::uint64_t count) {
 
 int main(int argc, char** argv) {
     try {
+        JobExt ext{};
         if (argc >= 11 && std::string(argv[1]) == "solve") {
-            return run_solve(load_job(argv[3]), unsigned(std::stoul(argv[2])),
+            return run_solve(load_job(argv[3], ext), unsigned(std::stoul(argv[2])),
                              unsigned(std::stoul(argv[4])), unsigned(std::stoul(argv[5])),
                              unsigned(std::stoul(argv[6])), unsigned(std::stoul(argv[7])),
                              std::stoull(argv[8]), unsigned(std::stoul(argv[9])),
                              std::stoull(argv[10]));
         }
+        if (argc >= 11 && std::string(argv[1]) == "solveq") {
+            // solveq MODE JOB LANES ROUND_STEPS DP_BITS SOLVES SEED FIRST LIMIT
+            // Attacks the job file's own Q and prints the recovered scalar as "d".
+            return run_solve(load_job(argv[3], ext), unsigned(std::stoul(argv[2])),
+                             unsigned(std::stoul(argv[4])), unsigned(std::stoul(argv[5])),
+                             unsigned(std::stoul(argv[6])), unsigned(std::stoul(argv[7])),
+                             std::stoull(argv[8]), unsigned(std::stoul(argv[9])),
+                             std::stoull(argv[10]), true);
+        }
         if (argc >= 8 && std::string(argv[1]) == "rate") {
-            return run_rate(load_job(argv[3]), unsigned(std::stoul(argv[2])),
+            return run_rate(load_job(argv[3], ext), unsigned(std::stoul(argv[2])),
                             unsigned(std::stoul(argv[4])), unsigned(std::stoul(argv[5])),
                             std::stoull(argv[6]), std::stoull(argv[7]));
         }
         if (argc >= 4 && std::string(argv[1]) == "addtime")
-            return run_addtime(load_job(argv[2]), std::stoull(argv[3]));
+            return run_addtime(load_job(argv[2], ext), std::stoull(argv[3]));
         std::fprintf(stderr, "usage: see the header comment of solve_bench.cpp\n");
         return 2;
     } catch (const std::exception& e) {
