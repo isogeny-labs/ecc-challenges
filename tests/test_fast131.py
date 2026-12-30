@@ -17,8 +17,8 @@ import sys
 import pytest
 
 from ecc_challenges.multicurve.codec import (
-    DEFAULT_WALKS, WALK_V2, WALK_V3, WALK_V4, Namespace, Record, namespace,
-    pinned_namespace,
+    DEFAULT_WALKS, WALK_V2, WALK_V3, WALK_V4, Namespace, Record, canonical,
+    namespace, namespace_for_id, pinned_namespace, superseded_namespaces,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,10 +28,12 @@ runtime = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = runtime
 SPEC.loader.exec_module(runtime)
 sys.path.insert(0, str(ROOT / "tests"))
-from walk131_reference import reference_round  # noqa: E402
+from walk131_reference import reference_negations, reference_round  # noqa: E402
 
 # Namespace ids computed by origin/main (7f43c4d) before walk versions existed.
 GOLDEN_V2_IDS = {'ecc2-131': '684a94e39489b40a4b99828ce331ca87a6fd781799b6d9a4feaef1398665b544', 'eccp-131': '1da43b4d6debab349c71187ecb8184e392a38d972ecf495fb05b0eb9d85da950', 'ecc2k-130': '5c6ced1c2c2015646d847cf06367e685c23b57b82075821196ecaef31840060c', 'eccp-79': '4f59c5763dec32ca6faccf6ad4ecc285122cd5367ab9a48c8b1f444df27e8b5a'}
+# Walk-4 ids as this tree builds them. See test_v4_namespace_ids_are_pinned.
+GOLDEN_V4_IDS = {'ecc2-131': '797afa5d6dfaf5051c5d7902954245bf2180149be9bf68f99ff69d3a98f114b3', 'eccp-131': 'cd3deb9e322bdf63a803a76fe4e305e88ad95b28cf485e82bfecff2fb5fdab54'}
 RUN = "18c3053b-96df-4879-a49d-18a52b8fdf8b"
 CURVES = ("ecc2-131", "eccp-131")
 
@@ -88,15 +90,23 @@ def test_new_walks_match_python_reference(engine, campaign, walk):
 
 @pytest.mark.parametrize("campaign", CURVES)
 def test_negation_map_keeps_exact_coefficients(engine, campaign):
-    """Every state, not just DPs, must satisfy P = aG + bQ after negations."""
+    """Every state, not just DPs, must satisfy P = aG + bQ after negations.
+
+    A lane's b carries the sign of its whole trail, so it only moves on an odd
+    number of negations: counting them (the engine keeps the parity alone) is
+    what says the negation map was exercised. Reading the parity off b instead
+    is a coin toss per lane -- the five ecc2-131 lanes here are negated 28 to
+    36 times each and every count happens to be even.
+    """
     ns = Namespace(campaign, dp_bits=40 - 1, walk_version=WALK_V4)
-    res = runtime.run_round(engine, "cpu", ns, starts(ns, 5), 60, timeout=900)
-    negated = 0
-    for before, after in zip(starts(ns, 5), res.states):
+    initial = starts(ns, 5)
+    res = runtime.run_round(engine, "cpu", ns, initial, 60, timeout=900)
+    negations = reference_negations(ns, initial, 60)
+    assert all(negations), f"a lane was never negated: {negations}"
+    for before, after, count in zip(initial, res.states, negations):
         assert ns.instance.mul2(after.a, after.b) == after.point
         assert ns.canonical_sign(after.point)
-        negated += after.b != before.b
-    assert negated, "no lane was negated; the test would prove nothing"
+        assert (after.b != before.b) is bool(count % 2), "b lost its trail sign"
 
 
 @pytest.mark.parametrize("campaign", CURVES)
@@ -268,6 +278,53 @@ def test_defaults_and_old_namespaces_stay_valid():
         assert pinned_namespace(campaign, old.public()).id == old.id
         assert pinned_namespace(campaign, new.public()).id == new.id
     assert namespace("ecc2k-130").walk_version == WALK_V2
+
+
+def test_v4_namespace_ids_are_pinned():
+    """Walk 4's descriptor is hashed into the namespace id, and the id seeds
+    every trail start, so editing the descriptor mints a namespace that stored
+    points and running workers are not on.
+
+    If this fails the descriptor moved. Either that was unintended -- revert
+    it -- or it was deliberate, and then the text it replaced belongs in
+    `codec.SUPERSEDED_WALKS`, verbatim, before these ids are updated.
+    """
+    for campaign, identity in GOLDEN_V4_IDS.items():
+        assert namespace(campaign).walk_version == WALK_V4
+        assert namespace(campaign).id == identity, campaign
+
+
+@pytest.mark.parametrize("campaign", CURVES)
+def test_a_run_pinned_to_a_superseded_descriptor_keeps_its_namespace(campaign):
+    """Correcting a descriptor must not strand the runs already on the old one.
+
+    The gateway rebuilds a run's namespace from its campaign and walk and
+    requires the result to match the manifest it stored (multicurve/service.py
+    `_run`); a rebuild that lands on the corrected id answers 503 for the rest
+    of that run's life, and its uploaded points no longer check out, because
+    the id is what derives their trail starts.
+    """
+    current = namespace(campaign)
+    older = superseded_namespaces(campaign)
+    assert older, "no superseded revision: this test would prove nothing"
+    for pinned in older:
+        manifest = pinned.public()
+        assert pinned.id != current.id, "a revision that changed no id"
+
+        rebuilt = pinned_namespace(campaign, manifest)
+        assert rebuilt.id == manifest["namespace_id"]
+        # Exactly the gateway's check, which decides 503 or not.
+        assert canonical(rebuilt.public()) == canonical(manifest)
+        # The worker's: a saved state directory names its namespace by id.
+        assert namespace_for_id(campaign, pinned.id).id == pinned.id
+
+        # A point uploaded under the old namespace still verifies there, and
+        # does not verify against the corrected one: the starts really differ.
+        start = pinned.start(RUN, 3)
+        record = Record(3, 1, start.point, start.a, start.b)
+        pinned.check_trail(record, RUN)
+        with pytest.raises(ValueError):
+            current.check_trail(record, RUN)
 
 
 def test_v2_namespace_ids_are_unchanged():

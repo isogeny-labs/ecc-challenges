@@ -10,10 +10,13 @@
 # systemd --user on Linux) so starting, stopping and reading logs are short
 # commands; where no user service manager exists it prints the start command
 # instead. Run it again to update. Settings: ECC_CAMPAIGN (default eccp-131),
-# ECC_PREFIX, ECC_STATE_DIR, ECC_REF (git ref, default tested release),
-# ECC_START=no. Needs curl, tar, python3 3.10+ and a C++17 compiler; this
-# script names the packages to install if one is missing. Source:
-# deploy/native/install.sh at https://github.com/isogeny-labs/ecc-challenges
+# ECC_API_KEY (saves the key without prompting; the dashboard's copy-ready
+# command sets it), ECC_PREFIX, ECC_STATE_DIR, ECC_REF (git ref, default tested
+# release), ECC_SERVICE=no (keep the worker in this terminal instead of
+# installing a per-user service), ECC_START=no. Needs curl, tar, python3 3.10+
+# and a C++17 compiler; this script names the packages to install if one is
+# missing. Source: deploy/native/install.sh at
+# https://github.com/isogeny-labs/ecc-challenges
 set -eu
 
 repo=isogeny-labs/ecc-challenges
@@ -116,20 +119,34 @@ sh "$work/deploy/native/install.sh" --prefix "$prefix" --no-systemd >"$work/buil
 }
 grep -E '"(backends|metal_devices|cuda_devices)"' "$work/build.log" 2>/dev/null || true
 
+save_key() {
+  mkdir -p "$(dirname "$keyfile")"
+  (umask 077; printf '%s\n' "$1" >"$keyfile")
+  chmod 0600 "$keyfile"
+  say "saved the key to $keyfile"
+}
+
 # A saved key the worker would reject is as bad as no key: say so here, where
 # the fix is obvious, instead of dying with a ValueError at the first start.
 # Keys are shown once, so a wrong-length file is a truncated copy of a key
 # that still exists; name the defect and offer to save a fresh one.
-need_key=no
-if [ ! -s "$keyfile" ]; then
-  [ "$tty" = yes ] || die "no API key at $keyfile; create one at $api/dashboard, save it there and run this again"
-  need_key=yes
-elif ! problem=$(key_problem "$(cat "$keyfile")"); then
-  say "the saved key in $keyfile is not valid: $problem"
-  [ "$tty" = yes ] || die "create a key at $api/dashboard, save it to $keyfile (chmod 600) and run this again"
-  need_key=yes
-fi
-if [ "$need_key" = yes ]; then
+if [ -n "${ECC_API_KEY:-}" ]; then
+  # Copy-ready command from the dashboard: save the key, then hand the worker
+  # the file only (it refuses a key given both ways).
+  key=$(printf '%s' "$ECC_API_KEY" | tr -d '[:space:]')
+  if ! problem=$(key_problem "$key"); then
+    die "ECC_API_KEY is not a valid API key: $problem; copy it again from $api/dashboard"
+  fi
+  save_key "$key"
+  unset ECC_API_KEY
+elif [ -s "$keyfile" ] && key_problem "$(cat "$keyfile")" >/dev/null; then
+  :
+else
+  if [ -s "$keyfile" ]; then
+    problem=$(key_problem "$(cat "$keyfile")") || true
+    say "the key in $keyfile is not valid; it will be replaced: $problem"
+  fi
+  [ "$tty" = yes ] || die "no valid API key at $keyfile; create one at $api/dashboard and run its copy-ready command, or save the key there and run this again"
   say "paste the API key from $api/dashboard (input is hidden), then press Enter"
   stty -echo </dev/tty 2>/dev/null || true
   IFS= read -r key </dev/tty || key=
@@ -139,20 +156,34 @@ if [ "$need_key" = yes ]; then
   if ! problem=$(key_problem "$key"); then
     die "that key is not valid: $problem; create a fresh one at $api/dashboard and run this again"
   fi
-  mkdir -p "$(dirname "$keyfile")"
-  (umask 077; printf '%s\n' "$key" >"$keyfile")
-  chmod 600 "$keyfile"
-  say "saved the key to $keyfile"
+  save_key "$key"
 fi
 
 mkdir -p "$state"
 
+# The worker is built from $ref, which may predate the 'run' command, so ask
+# the binary that was just built which form it takes rather than assuming.
+if "$prefix/bin/ecc-worker" run --help >/dev/null 2>&1; then
+  cli=options
+else
+  cli=environment
+fi
+if [ "$cli" = options ]; then
+  run="\"$prefix/bin/ecc-worker\" run --campaign $campaign"
+  # The wrapper already defaults to this directory; name it only when it differs.
+  [ "$state" = "$HOME/ecc-data/$campaign" ] || run="$run --state-dir \"$state\""
+else
+  run="ECC_CAMPAIGN=$campaign ECC_STATE_DIR=\"$state\" ECC_API_KEY_FILE=\"$keyfile\" \"$prefix/bin/ecc-worker\""
+fi
+
 # Run the worker as a per-user service when the platform has one: launchd on
 # macOS, systemd --user on Linux, both without root. The service survives
 # logout and reboot, and start/stop/logs become short commands. Without a
-# user service manager, keep the old behaviour: print the start command.
+# user service manager, or with ECC_SERVICE=no, keep the old behaviour: print
+# the start command and run the worker in this terminal.
 service=          # launchctl target (macOS) or systemd unit name (Linux)
 foreground=yes    # no service manager: run the worker in this terminal
+if [ "${ECC_SERVICE:-auto}" != no ]; then
 case "$os" in
   Darwin)
     label="com.ecc-challenges.worker.$campaign"
@@ -211,9 +242,9 @@ UNIT
     fi
     ;;
 esac
+fi  # ECC_SERVICE=no: no service is installed and foreground stays yes
 
 if [ "$foreground" = yes ]; then
-  run="ECC_CAMPAIGN=$campaign ECC_STATE_DIR=\"$state\" ECC_API_KEY_FILE=\"$keyfile\" \"$prefix/bin/ecc-worker\""
   cat <<NEXT
 
 Installed. Start a worker any time with:
@@ -221,6 +252,12 @@ Installed. Start a worker any time with:
 Stop it with Ctrl-C: it finishes its round, uploads and saves. Keep
 $state; the run resumes from it.
 NEXT
+  if [ "$cli" = options ]; then
+    cat <<NEXT
+"$prefix/bin/ecc-worker" --help lists every option. With $prefix/bin on your
+PATH that is: ecc-worker run --campaign $campaign
+NEXT
+  fi
 else
   cat <<NEXT
 
@@ -273,6 +310,17 @@ case "$answer" in [nN]*)
   exit 0 ;;
 esac
 
+# No service manager (or ECC_SERVICE=no): the worker runs here, in the form
+# the binary that was just built accepts.
+if [ "$foreground" = yes ]; then
+  trap - EXIT INT TERM
+  rm -rf "$work"
+  if [ "$cli" = options ]; then
+    exec "$prefix/bin/ecc-worker" run --campaign "$campaign" --state-dir "$state" </dev/tty
+  fi
+  ECC_CAMPAIGN=$campaign ECC_STATE_DIR=$state ECC_API_KEY_FILE=$keyfile exec "$prefix/bin/ecc-worker" </dev/tty
+fi
+
 case "$os" in
   Darwin)
     # bootout first so an update replaces a running instance; both commands
@@ -287,11 +335,6 @@ case "$os" in
     systemctl --user restart "$service"
     systemctl --user enable "$service"
     follow="journalctl --user -fu $service"
-    ;;
-  *)
-    trap - EXIT INT TERM
-    rm -rf "$work"
-    ECC_CAMPAIGN=$campaign ECC_STATE_DIR=$state ECC_API_KEY_FILE=$keyfile exec "$prefix/bin/ecc-worker" </dev/tty
     ;;
 esac
 

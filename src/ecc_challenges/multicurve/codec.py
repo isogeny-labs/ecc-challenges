@@ -48,11 +48,40 @@ NEGATION_PARAMETERS = {
     "escape_multiplier_max": 65535,
 }
 FAST_WALK_CAMPAIGNS = ("ecc2-131", "eccp-131")
+# Walk descriptors that runs were registered under before a correction, newest
+# first. A descriptor is hashed into the namespace id and the id seeds every
+# trail start, so correcting one mints a different namespace. Without the entry
+# here `pinned_namespace` would rebuild a run that is already going to the
+# corrected id, the gateway's manifest check would stop matching, and that run
+# would answer 503 for the rest of its life -- its stored DPs derive their
+# starts from the id it registered under. Each entry names a walk and the
+# fields as that revision spelled them, verbatim: an interpolated constant that
+# later changes must not change the history.
+SUPERSEDED_WALKS = (
+    {
+        # Replaced 2026-12-30. It described the single fixed escape jump that
+        # worker/generic/fast131.h stopped using on 2026-12-22 (04628e0), which
+        # pairs with itself under the negation map; the walk the engine runs
+        # had been the two-stage one since then under this same descriptor.
+        "walk": "certicom-affine-radding32-negmap-v4",
+        "fields": {
+            "cycle_escape": "2-cycles and cycles revisiting a 2^10-step anchor "
+                            "leave through the escape jump at the cycle's least "
+                            "x low word; cycle state resets each engine round",
+        },
+    },
+)
 DEFAULT_WALKS = {campaign: WALK_V4 for campaign in FAST_WALK_CAMPAIGNS}
 PARTITION_MULTIPLIER = 0x9E3779B97F4A7C15
 TABLE_LOG2 = 5
 DP_SHIFT = 64  # walks 3/4: the DP test reads x bits DP_SHIFT .. DP_SHIFT + dp_bits - 1
 ANCHOR_LOG2 = 10
+# Walk 4's cycle escape, as worker/generic/fast131.h implements it. These are
+# part of the published walk: they are quoted in the descriptor below, which is
+# hashed into the namespace id, and tests/walk131_reference.py imports them, so
+# a change here that the engine does not share fails that oracle.
+CYCLE_WINDOW = 16   # a fingerprint seen again this recently is a cycle of that period
+ESCAPE_COUNT = 256  # escape displacements: escape_jump + k*G for k < ESCAPE_COUNT
 M64 = (1 << 64) - 1
 
 
@@ -170,7 +199,19 @@ class Namespace:
                     "canonical_point": "y-not-greater-than-its-negation (prime: y<=(p-1)/2; binary: y<=x^y)",
                     "negation_coefficients": "a and b are negated with the point, so aG+bQ equals the stored point exactly",
                     "escape_jump": [hex(self.escape[0]), hex(self.escape[1])],
-                    "cycle_escape": f"2-cycles and cycles revisiting a 2^{ANCHOR_LOG2}-step anchor leave through the escape jump at the cycle's least x low word; cycle state resets each engine round",
+                    "cycle_escape": (
+                        f"a fingerprint is the low 64 bits of x. One seen again within "
+                        f"the last {CYCLE_WINDOW} steps is a cycle of that period; one "
+                        f"equal to the 2^{ANCHOR_LOG2}-step anchor is a longer cycle. The "
+                        f"lane walks once round it keeping the least fingerprint f, "
+                        f"returns to f, then escapes in two stages: add (a + f mod "
+                        f"{ESCAPE_COUNT})*G for the escape_jump coefficient a, and take "
+                        f"table jump (f >> 8) mod {1 << TABLE_LOG2} on the step after, in "
+                        f"place of the one x selects. One fixed displacement D will not "
+                        f"do: -(-(P + D) + D) = P pairs it with itself under the negation "
+                        f"map, so cycles trap each other in pairs. Cycle state resets each "
+                        f"engine round"
+                    ),
                 })
         else:
             self.walk = {
@@ -197,6 +238,14 @@ class Namespace:
                       "field_bytes": self.field_bytes, "scalar_bytes": self.scalar_bytes,
                       "record_bytes": self.record_bytes},
         }
+        self.id = hashlib.sha256(canonical(self.binding)).hexdigest()
+
+    def _supersede(self, fields: dict) -> None:
+        """Restore an earlier revision of this walk's descriptor and re-derive
+        the id from it. Only the rebuild paths below call this: `binding` holds
+        the same dict as `walk`, and the id a run registered under is the one
+        its trail starts come from."""
+        self.walk.update(fields)
         self.id = hashlib.sha256(canonical(self.binding)).hexdigest()
 
     def public(self) -> dict:
@@ -393,9 +442,28 @@ def namespace(campaign: str, dp_bits: int | None = None, walk_version: int | str
     return _namespace(campaign, dp_bits, walk_version)
 
 
+@lru_cache(maxsize=96)
+def _superseded(campaign: str, dp_bits: int, version: int) -> tuple[Namespace, ...]:
+    """This walk's namespace under each descriptor revision it has had.
+
+    Shared and read-only, like `_namespace`: the gateway rebuilds a pinned run
+    on every request it makes, and each Namespace costs 33 scalar derivations.
+    """
+    rebuilt = []
+    for revision in SUPERSEDED_WALKS:
+        if revision["walk"] != WALK_IDS.get(version):
+            continue
+        # Not the shared current object: _supersede rewrites what it is given.
+        older = Namespace(campaign, dp_bits, version)
+        older._supersede(revision["fields"])
+        rebuilt.append(older)
+    return tuple(rebuilt)
+
+
 def pinned_namespace(campaign: str, manifest: dict) -> Namespace:
     """Rebuild the namespace a run or batch was pinned to, so runs registered
-    under an earlier DP setting keep verifying after the default changes."""
+    under an earlier DP setting -- or under an earlier revision of the walk's
+    own descriptor -- keep verifying after the default changes."""
     walk = manifest.get("walk") if isinstance(manifest, dict) else None
     dp_bits = walk.get("dp_bits") if isinstance(walk, dict) else None
     if type(dp_bits) is not int:
@@ -405,4 +473,43 @@ def pinned_namespace(campaign: str, manifest: dict) -> Namespace:
     version = versions.get(walk.get("id"))
     if version is None:
         raise ValueError("pinned manifest names an unknown walk")
-    return namespace(campaign, dp_bits, version)
+    current = namespace(campaign, dp_bits, version)
+    if canonical(current.public()) == canonical(manifest):
+        return current
+    pinned = canonical(manifest)
+    for older in _superseded(campaign, dp_bits, version):
+        if canonical(older.public()) == pinned:
+            return older
+    # No revision reproduces it: hand back the current one and let the caller
+    # compare, as it did before superseded descriptors existed.
+    return current
+
+
+def superseded_namespaces(campaign: str, dp_bits: int | None = None,
+                          walk_version: int | str | None = None) -> tuple[Namespace, ...]:
+    """Every earlier revision of this walk's descriptor, as namespaces.
+
+    Runs registered before a descriptor was corrected are still on these, and
+    the points they have uploaded take their trail starts from these ids.
+    """
+    current = namespace(campaign, dp_bits, walk_version)
+    return _superseded(campaign, current.dp_bits, current.walk_version)
+
+
+def namespace_for_id(campaign: str, namespace_id: str) -> Namespace | None:
+    """The namespace with this id, under any walk or descriptor revision.
+
+    A saved run names its namespace by id alone, so this is how a worker finds
+    the walk -- and the trail starts -- it registered with.
+    """
+    for version in WALK_IDS:
+        try:
+            dp_bits = dp_bits_for(get_instance(campaign).n, version)
+            candidates = [namespace(campaign, dp_bits, version)]
+        except (KeyError, ValueError):  # walk not defined for this curve
+            continue
+        candidates += list(_superseded(campaign, dp_bits, version))
+        for candidate in candidates:
+            if candidate.id == namespace_id:
+                return candidate
+    return None

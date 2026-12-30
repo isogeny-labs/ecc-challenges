@@ -18,7 +18,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from ecc_challenges.multicurve.codec import (
     DEFAULT_WALKS, MAX_BATCH_BYTES, MAX_TRAIL_STEPS, WALK_IDS, WALK_NEGATION, WALK_V2,
-    WALK_V3, WALK_V4, WALK_V5, canonical, namespace,
+    WALK_V3, WALK_V4, WALK_V5, canonical, namespace, namespace_for_id,
 )
 from .runtime import BACKENDS, EngineSession, NativeState, pack_state, run_round, unpack_states
 from .heartbeat import Heartbeat
@@ -230,16 +230,11 @@ def namespace_for_state(campaign: str, namespace_id: str):
     """The namespace a saved run was registered under, whatever the walk.
 
     Runs stay pinned to the walk they registered with: a state directory from
-    before a campaign's default walk changed keeps running its old walk.
+    before a campaign's default walk changed keeps running its old walk, and
+    one from before a walk's descriptor was corrected keeps the namespace --
+    and so the trail starts -- its uploaded points are bound to.
     """
-    for version in WALK_IDS:
-        try:
-            candidate = namespace(campaign, None, version)
-        except ValueError:  # walk not defined for this curve
-            continue
-        if candidate.id == namespace_id:
-            return candidate
-    return None
+    return namespace_for_id(campaign, namespace_id)
 
 
 def selected_walk() -> str:

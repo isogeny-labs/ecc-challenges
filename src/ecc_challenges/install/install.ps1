@@ -78,8 +78,24 @@ try {
 # the key wire format of src/ecc_challenges/security.py; the drift test in
 # tests/test_installer.py keeps this copy in step with it.
 $keyPattern = '^ecc1_[0-9a-f]{24}_[A-Za-z0-9_-]{43}$'
+function Save-Key([string]$Key) {
+    New-Item -ItemType Directory -Force (Split-Path $keyFile) | Out-Null
+    [IO.File]::WriteAllText($keyFile, "$Key`n", [Text.Encoding]::ASCII)
+    & icacls $keyFile /inheritance:r /grant:r "${env:USERNAME}:F" | Out-Null
+    Say "saved the key to $keyFile"
+}
 $needKey = $true
-if (Test-Path $keyFile) {
+if ($env:ECC_API_KEY) {
+    # Copy-ready command from the dashboard: save the key, then hand the worker
+    # the file only (it refuses a key given both ways).
+    $key = $env:ECC_API_KEY -replace '\s', ''
+    if ($key -cnotmatch $keyPattern) {
+        throw "ECC_API_KEY is not a valid API key (a key is 73 characters: ecc1_ + 24 hex + _ + 43); copy it again from $api/dashboard"
+    }
+    Save-Key $key
+    Remove-Item Env:ECC_API_KEY
+    $needKey = $false
+} elseif (Test-Path $keyFile) {
     $saved = (Get-Content $keyFile -Raw).Trim()
     if ($saved -cmatch $keyPattern) {
         $needKey = $false
@@ -98,10 +114,7 @@ if ($needKey) {
     if ($key -cnotmatch $keyPattern) {
         throw "that key is not valid (a key is 73 characters: ecc1_ + 24 hex + _ + 43); copy the whole key from $api/dashboard"
     }
-    New-Item -ItemType Directory -Force (Split-Path $keyFile) | Out-Null
-    [IO.File]::WriteAllText($keyFile, "$key`n", [Text.Encoding]::ASCII)
-    & icacls $keyFile /inheritance:r /grant:r "${env:USERNAME}:F" | Out-Null
-    Say "saved the key to $keyFile"
+    Save-Key $key
 }
 
 New-Item -ItemType Directory -Force $state | Out-Null
