@@ -53,6 +53,7 @@
 {% set live_as_of = snapshot.as_of if snapshot else none %}
 {% include "_live.html" %}
 <div id="status-totals" data-live-region data-live-as-of="{{ live_as_of or '' }}">
+{% if snapshot and snapshot.stale %}<div class="panel alert gap-bottom" role="status"><p>These are stored figures from {{ snapshot.as_of[:19].replace("T", " ") }} UTC, not live counts: the site cannot read its database right now, so nothing below is updating. Archived points and published results are unaffected.</p></div>{% endif %}
 {% set v2 = snapshot and snapshot.compute_ready > 1 %}
 {% set open_rows = snapshot.campaigns|selectattr("received_points", "ne", none)|list if snapshot else [] %}
 {% set unsolved = challenges|rejectattr("solved_in_2009")|list|length %}
@@ -73,7 +74,8 @@
     <a href="#verification">Verification ↓</a>
   </div>
   <div id="status-live" data-live-region>
-  {% if not snapshot %}<div class="panel alert gap-bottom"><p>Live counts are unavailable right now. The challenge list below is still accurate.</p></div>{% endif %}
+  {% if not snapshot %}<div class="panel alert gap-bottom"><p>Live counts are unavailable right now. The challenge list below is still accurate.</p></div>
+  {% elif snapshot.stale %}<div class="panel alert gap-bottom"><p>The counts in this table are the last stored reading, not live figures.</p></div>{% endif %}
   <div class="table-wrap board-wrap" role="region" aria-labelledby="catalogue-title" tabindex="0"><table class="challenge-status">
     <thead><tr>
       <th>Challenge</th>

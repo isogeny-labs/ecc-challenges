@@ -12,6 +12,7 @@ import os
 import pty
 import re
 import select
+import signal
 import stat
 import subprocess
 import sys
@@ -96,13 +97,42 @@ def sandbox(tmp_path: Path, request):
     env = {
         "PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(home),
         "ECC_CAMPAIGN": "eccp-131", "PYTHON": sys.executable,
+        # These tests pin the no-service path: the command the installer
+        # prints and the worker it starts in this terminal. Without it the
+        # result would depend on whether the host running the suite has
+        # launchd or a user systemd, which is not what is under test.
+        "ECC_SERVICE": "no",
     }
     return home, env
 
 
 def run_installer(env: dict[str, str], **extra: str) -> subprocess.CompletedProcess[str]:
+    # start_new_session drops the controlling terminal, so the installer takes
+    # its no-terminal path whatever the suite was started from. Without it a
+    # developer running pytest from a terminal gets /dev/tty, the installer
+    # prompts for a key, and the call blocks until the timeout.
     return subprocess.run(["sh", str(INSTALLER)], env={**env, **extra}, stdin=subprocess.DEVNULL,
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True, timeout=60, start_new_session=True)
+
+
+def reap(pid: int, fd: int, output: bytes) -> int:
+    """Wait for the installer, killing it if it is still on the terminal.
+
+    A plain waitpid here is unbounded: when the installer blocks on a prompt
+    the test never returns and `pytest tests` never finishes. Report that as
+    this test's failure instead of the whole suite's.
+    """
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        done, status = os.waitpid(pid, os.WNOHANG)
+        if done:
+            os.close(fd)
+            return status
+        time.sleep(0.05)
+    os.kill(pid, signal.SIGKILL)
+    os.waitpid(pid, 0)
+    os.close(fd)
+    pytest.fail("the installer never finished:\n" + output.decode(errors="replace"))
 
 
 def key_file(home: Path) -> Path:
@@ -185,7 +215,7 @@ def test_worker_starts_with_the_key_file_only(sandbox):
         if not answered and b"Start the worker now?" in output:
             os.write(fd, b"y\n")
             answered = True
-    _, status = os.waitpid(pid, 0)
+    status = reap(pid, fd, output)
     text = output.decode(errors="replace")
     assert os.waitstatus_to_exitcode(status) == 0, text
     assert answered, text

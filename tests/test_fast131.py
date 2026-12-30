@@ -28,7 +28,7 @@ runtime = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = runtime
 SPEC.loader.exec_module(runtime)
 sys.path.insert(0, str(ROOT / "tests"))
-from walk131_reference import reference_round  # noqa: E402
+from walk131_reference import reference_negations, reference_round  # noqa: E402
 
 # Namespace ids computed by origin/main (7f43c4d) before walk versions existed.
 GOLDEN_V2_IDS = {'ecc2-131': '684a94e39489b40a4b99828ce331ca87a6fd781799b6d9a4feaef1398665b544', 'eccp-131': '1da43b4d6debab349c71187ecb8184e392a38d972ecf495fb05b0eb9d85da950', 'ecc2k-130': '5c6ced1c2c2015646d847cf06367e685c23b57b82075821196ecaef31840060c', 'eccp-79': '4f59c5763dec32ca6faccf6ad4ecc285122cd5367ab9a48c8b1f444df27e8b5a'}
@@ -88,15 +88,23 @@ def test_new_walks_match_python_reference(engine, campaign, walk):
 
 @pytest.mark.parametrize("campaign", CURVES)
 def test_negation_map_keeps_exact_coefficients(engine, campaign):
-    """Every state, not just DPs, must satisfy P = aG + bQ after negations."""
+    """Every state, not just DPs, must satisfy P = aG + bQ after negations.
+
+    A lane's b carries the sign of its whole trail, so it only moves on an odd
+    number of negations: counting them (the engine keeps the parity alone) is
+    what says the negation map was exercised. Reading the parity off b instead
+    is a coin toss per lane -- the five ecc2-131 lanes here are negated 28 to
+    36 times each and every count happens to be even.
+    """
     ns = Namespace(campaign, dp_bits=40 - 1, walk_version=WALK_V4)
-    res = runtime.run_round(engine, "cpu", ns, starts(ns, 5), 60, timeout=900)
-    negated = 0
-    for before, after in zip(starts(ns, 5), res.states):
+    initial = starts(ns, 5)
+    res = runtime.run_round(engine, "cpu", ns, initial, 60, timeout=900)
+    negations = reference_negations(ns, initial, 60)
+    assert all(negations), f"a lane was never negated: {negations}"
+    for before, after, count in zip(initial, res.states, negations):
         assert ns.instance.mul2(after.a, after.b) == after.point
         assert ns.canonical_sign(after.point)
-        negated += after.b != before.b
-    assert negated, "no lane was negated; the test would prove nothing"
+        assert (after.b != before.b) is bool(count % 2), "b lost its trail sign"
 
 
 @pytest.mark.parametrize("campaign", CURVES)
