@@ -12,6 +12,9 @@
     .challenge-status .bar.mini{width:72px}
     #status-live .alert{margin-top:10px}
     #status-live .table-note{max-width:82ch}
+    /* The digest note names the columns that the width dropped; it goes
+       away at the width where base.html brings .col-l back. */
+    @media (min-width:741px){.digest-note{display:none}}
     #verification :is(th,td){white-space:normal;min-width:7rem;padding:8px;font-size:.83rem;letter-spacing:0}
     #verification tbody th{background:none;white-space:nowrap}
     #verification thead th{vertical-align:bottom}
@@ -156,7 +159,7 @@
 
 <section class="section" id="verification">
   <div class="section-head"><h2>Verification and queue health</h2><p class="muted">Individual point checks and sampled replay are different checks.</p></div>
-  <p class="table-note digest-note">This narrow screen shows the individual point checks. Open a challenge for replay, queue age and the last successful check.</p>
+  <p class="table-note digest-note">This screen is too narrow for every column. Open a challenge for replay, queue age and the last successful check.</p>
   <div class="table-wrap wide" tabindex="0"><table class="digest">
     <thead><tr><th>Challenge</th><th>Individual checks / indexed points</th><th class="col-l">Retired protocol 1: sampled / indexed batches</th><th class="col-s">Failed or quarantined batches</th><th class="col-l">Oldest awaiting processing</th><th class="col-l">Last successful check</th></tr></thead>
     <tbody>{% for row in open_rows %}{% set check = row.verification %}

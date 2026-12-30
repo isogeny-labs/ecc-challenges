@@ -258,6 +258,14 @@
     .done{display:inline-flex;align-items:center;gap:6px;color:var(--ok);font-weight:600;white-space:nowrap}
     .done svg{width:14px;height:14px;flex:none}
     .table-note{font-size:.84rem;color:var(--faint);margin-top:10px}
+    /* Responsive table columns. A column hidden behind a sideways scroll is a
+       column nobody reads, so a table that cannot fit drops its least important
+       columns instead: .col-s from the narrowest screens, .col-m and then .col-l
+       as the screen widens. Mark the cells and the matching header, and say what
+       was dropped in a note that reappears with the columns. */
+    :is(th,td):is(.col-s,.col-m,.col-l){display:none}
+    @media (min-width:561px){:is(th,td).col-s{display:revert}}
+    @media (min-width:741px){:is(th,td):is(.col-m,.col-l){display:revert}}
     .result-values{table-layout:fixed}
     .result-values th{width:30%;white-space:normal;letter-spacing:0;text-transform:none;vertical-align:top}
     .result-values td{white-space:normal;overflow-wrap:anywhere;vertical-align:top}
