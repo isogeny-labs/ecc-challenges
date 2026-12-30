@@ -237,17 +237,17 @@ def generate(kind: str, bits: int, seed: int, min_n_bits: int) -> tuple[Instance
                     f"koblitz-{bits}: no usable curve: "
                     + "; ".join(f"a={aa} #E={E} max_prime_factor={n}" for aa, E, n in tried))
             h = E // n
-            P = None
+            # E is known, so G = (E/n)*P has order n whenever it is not O:
+            # no BSGS needed, just one scalar multiplication per candidate.
             for _attempt in range(64):
                 P = random_point((modulus, a, b, bits), fk, rand)
                 tmp = Instance(id="tmp", field_kind=fk, bits=bits, modulus=modulus,
                                a=a, b=b, n=2, h=1, G=P, Q=P)
-                M = point_order(tmp, P, q)
-                if M % n == 0:
+                G = tmp.mul(h, P)
+                if G is not None:
                     break
             else:
-                raise RuntimeError("no point of order divisible by n found")
-            G = tmp.mul(M // n, P)
+                raise RuntimeError("no point of order n found")
             k = rand.randrange(2, n)
             Q = tmp.mul(k, G)
             cid = f"gen-ko{bits}-{det.getrandbits(24):06x}"
@@ -277,23 +277,22 @@ def generate(kind: str, bits: int, seed: int, min_n_bits: int) -> tuple[Instance
         if n <= min_n or not is_probable_prime(n) or E % n:
             continue  # smooth group: new field, don't burn attempts here
         h = E // n
-        # find a point whose order is divisible by n
+        # G = h*P has order n whenever it is not O (n is prime)
+        G = None
         for M, P, tmp in orders:
-            if M % n == 0:
+            G = tmp.mul(h, P)
+            if G is not None:
                 break
         else:
             for _attempt in range(64):
                 P = random_point((modulus, a, b, bits), fk, rand)
                 tmp = Instance(id="tmp", field_kind=fk, bits=bits, modulus=modulus,
                                a=a, b=b, n=2, h=1, G=P, Q=P)
-                M = point_order(tmp, P, q)
-                if M % n == 0:
+                G = tmp.mul(h, P)
+                if G is not None:
                     break
             else:
                 continue
-        G = tmp.mul(M // n, P)
-        if G is None:
-            continue
         k = rand.randrange(2, n)
         Q = tmp.mul(k, G)
         cid = f"gen-{kind[:2]}{bits}-{det.getrandbits(24):06x}"
