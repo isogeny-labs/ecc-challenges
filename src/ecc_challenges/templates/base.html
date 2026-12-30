@@ -203,6 +203,19 @@
     th{font-weight:600;font-size:.76rem;color:var(--muted);letter-spacing:.04em;background:var(--sunk)}
     tbody tr:last-child td{border-bottom:0}
     td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+
+    /* Responsive columns. A column hidden behind a sideways scroll is a column
+       nobody reads, so a wide table drops columns instead of scrolling. Put one
+       of these on every cell of a column, header included; a column with no
+       class is essential and always shows.
+         .col-l  wide screens only  - hidden at 740px and below
+         .col-m  down to the medium tier - hidden at 560px and below
+         .col-s  down to the narrowest tier - hidden at 360px and below
+       A table whose remaining columns still do not fit sets its own floor for
+       them, as #verification does on /status. */
+    @media (max-width:740px){.col-l{display:none}}
+    @media (max-width:560px){.col-m{display:none}}
+    @media (max-width:360px){.col-s{display:none}}
     td .name{font:600 .92rem var(--mono)}
     .work{display:inline-flex;align-items:center;gap:8px;justify-content:flex-end;white-space:nowrap}
     .work .bar.mini{width:64px;margin:0;flex:none}
@@ -349,6 +362,9 @@
     .src a{color:var(--faint)}
     .refs{padding-left:1.1em}.refs li{margin-bottom:.7em;color:var(--muted)}.refs cite{color:var(--ink)}
     table.odds td,table.odds th{white-space:nowrap}
+    /* Every column here is essential, so none can be dropped. The cells
+       hold formulae that must stay on one line; the headings need not. */
+    table.odds thead th{white-space:normal}
 
     /* forms */
     label{display:block;font-size:.88rem;font-weight:600;margin-bottom:6px}
