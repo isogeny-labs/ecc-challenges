@@ -81,8 +81,9 @@ class ShareOutcome:
         return d
 
 
-def _hex_int(v, name: str, bound: int) -> int:
-    if not isinstance(v, str) or not v.startswith("0x") or len(v) > 2 + (bound.bit_length() + 3) // 4:
+def _hex_int(v, name: str, bound: int, max_len: int | None = None) -> int:
+    limit = max_len if max_len is not None else 2 + (bound.bit_length() + 3) // 4
+    if not isinstance(v, str) or not v.startswith("0x") or len(v) > limit:
         raise ShareError("bad_format", f"{name} must be a 0x-prefixed hex string below the modulus", True)
     try:
         x = int(v, 16)
@@ -93,10 +94,10 @@ def _hex_int(v, name: str, bound: int) -> int:
     return x
 
 
-def _point(v, name: str, p: int) -> tuple[int, int]:
+def _point(v, name: str, p: int, max_len: int | None = None) -> tuple[int, int]:
     if not isinstance(v, (list, tuple)) or len(v) != 2:
         raise ShareError("bad_format", f"{name} must be [x, y]", True)
-    return (_hex_int(v[0], f"{name}.x", p), _hex_int(v[1], f"{name}.y", p))
+    return (_hex_int(v[0], f"{name}.x", p, max_len), _hex_int(v[1], f"{name}.y", p, max_len))
 
 
 @dataclass
@@ -107,9 +108,13 @@ class Job:
     spec: WalkSpec
     raw_spec: dict
     expected_work: float = field(init=False)
+    p_hex_max: int = field(init=False)
+    n_hex_max: int = field(init=False)
 
     def __post_init__(self) -> None:
         self.expected_work = math.sqrt(math.pi * self.spec.curve.n / 2)
+        self.p_hex_max = 2 + (self.spec.curve.p.bit_length() + 3) // 4
+        self.n_hex_max = 2 + (self.spec.curve.n.bit_length() + 3) // 4
 
     @property
     def verification(self) -> str:
@@ -227,18 +232,66 @@ class Pool:
         job = self.job(job_id)
         if job is None:
             raise LookupError("unknown job")
-        outcomes = []
+        key_rec = self.keys.get(key_id)
+        if key_rec is None or key_rec.status != "active":
+            return []
+
+        # Run expensive curve & proof verification outside the SQLite write lock,
+        # stopping early if validation strikes alone reach max_strikes.
+        prechecked: list[tuple[bool, str, dict | ShareError]] = []
+        predicted_strikes = key_rec.strikes
         for raw in shares:
             nonce = raw.get("nonce") if isinstance(raw, dict) else None
             nonce = nonce if isinstance(nonce, str) else ""
             try:
-                outcomes.append(self._submit_one(key_id, job, raw))
+                checked = self._check(job, raw, key_id)
+                prechecked.append((True, nonce, checked))
             except ShareError as e:
-                outcomes.append(ShareOutcome(nonce, "rejected", e.code, str(e)))
+                prechecked.append((False, nonce, e))
                 if e.strike:
-                    self._strike(key_id, e.code, str(e))
-            if self.keys.get(key_id).status != "active":
-                break
+                    predicted_strikes += 1
+                    if predicted_strikes >= self.cfg.max_strikes:
+                        break
+
+        outcomes: list[ShareOutcome] = []
+        with self.db.tx() as c:
+            jrow = c.execute("SELECT status FROM jobs WHERE job_id = ?", (job.job_id,)).fetchone()
+            j_status = jrow["status"]
+            krow = c.execute(
+                "SELECT status, accepted_shares, strikes FROM api_keys WHERE key_id = ?",
+                (key_id,),
+            ).fetchone()
+            k_status = krow["status"]
+            accepted_shares = krow["accepted_shares"]
+            strikes = krow["strikes"]
+
+            for ok, nonce, payload in prechecked:
+                if k_status != "active":
+                    break
+                if not ok:
+                    err = payload
+                    assert isinstance(err, ShareError)
+                    outcomes.append(ShareOutcome(nonce, "rejected", err.code, str(err)))
+                    if err.strike:
+                        strikes, k_status = self._strike_in_tx(c, key_id, strikes, k_status, err.code, str(err))
+                    continue
+
+                assert isinstance(payload, dict)
+                try:
+                    outcome, solved = self._commit_checked_in_tx(
+                        c, key_id, job, j_status, k_status, accepted_shares, payload,
+                    )
+                    outcomes.append(outcome)
+                    if outcome.status == "accepted":
+                        accepted_shares += 1
+                    if solved:
+                        j_status = "solved"
+                except ShareError as err:
+                    outcomes.append(ShareOutcome(nonce, "rejected", err.code, str(err)))
+                    if err.strike:
+                        strikes, k_status = self._strike_in_tx(c, key_id, strikes, k_status, err.code, str(err))
+                if k_status != "active":
+                    break
         return outcomes
 
     def _check(self, job: Job, raw, key_id: str) -> dict:
@@ -252,9 +305,10 @@ class Pool:
         length = raw.get("length")
         if not isinstance(length, int) or isinstance(length, bool) or not 1 <= length <= spec.max_walk_len:
             raise ShareError("bad_format", f"length must be in [1, {spec.max_walk_len}]", True)
-        dp = _point(raw.get("dp"), "dp", curve.p)
-        a = _hex_int(raw.get("a"), "a", curve.n)
-        b = _hex_int(raw.get("b"), "b", curve.n)
+        p_max, n_max = job.p_hex_max, job.n_hex_max
+        dp = _point(raw.get("dp"), "dp", curve.p, p_max)
+        a = _hex_int(raw.get("a"), "a", curve.n, n_max)
+        b = _hex_int(raw.get("b"), "b", curve.n, n_max)
         cps_raw = raw.get("checkpoints", [] if job.verification == "stark" else None)
         if not isinstance(cps_raw, list):
             raise ShareError("bad_format", "checkpoints must be a list", True)
@@ -269,7 +323,7 @@ class Pool:
         elif len(cps_raw) != spec.n_checkpoints(length):
             raise ShareError("bad_checkpoints",
                              f"expected {spec.n_checkpoints(length)} checkpoints for length {length}", True)
-        cps = [_point(c, f"checkpoints[{i}]", curve.p) for i, c in enumerate(cps_raw)]
+        cps = [_point(c, f"checkpoints[{i}]", curve.p, p_max) for i, c in enumerate(cps_raw)]
         if not curve.on_curve(dp):
             raise ShareError("not_on_curve", "dp is not on the curve", True)
         if not spec.is_dp(dp):
@@ -280,68 +334,87 @@ class Pool:
             if spec.is_dp(cp):
                 raise ShareError("bad_checkpoints", f"checkpoint {i} is distinguished; the walk "
                                  "must stop at its first DP", True)
-        if curve.mul2(a, b, spec.Q) != dp:
+        if not curve.mul2_equals(a, b, spec.Q, dp):
             raise ShareError("bad_representation", "dp != a*G + b*Q", True)
-        if spec.start(key_id, nonce)[2] is None:
+        _, _, start = spec.start(key_id, nonce)
+        if start is None:
             raise ShareError("bad_nonce", "this nonce's start point is the identity; use another",
                              False)
         if job.verification == "stark":
             from .stark import engine
-            _, _, start = spec.start(key_id, nonce)
             err = engine().verify(spec, start, dp, length, True, proof)
             if err:
                 raise ShareError("bad_proof", f"STARK proof rejected: {err}", True)
         return {"nonce": nonce, "length": length, "dp": dp, "a": a, "b": b, "cps": cps,
                 "proof": proof}
 
+    def _commit_checked_in_tx(
+        self, c, key_id: str, job: Job, j_status: str, k_status: str,
+        accepted_before: int, s: dict,
+    ) -> tuple[ShareOutcome, bool]:
+        if j_status != "active":
+            raise ShareError("job_" + j_status, f"job is {j_status}", False)
+        if k_status != "active":
+            raise ShareError("key_inactive", f"key is {k_status}", False)
+        dp_x, dp_y = hex(s["dp"][0]), hex(s["dp"][1])
+        dup = c.execute(
+            "SELECT share_id, dp_x, dp_y FROM shares WHERE job_id = ? AND key_id = ? AND nonce = ?",
+            (job.job_id, key_id, s["nonce"]),
+        ).fetchone()
+        if dup is not None:
+            if (dup["dp_x"], dup["dp_y"]) == (dp_x, dp_y):
+                return ShareOutcome(s["nonce"], "duplicate", "duplicate",
+                                    "share already accepted", dup["share_id"], 0.0), False
+            raise ShareError("nonce_reused", "nonce already used with a different result", True)
+        prior = c.execute(
+            "SELECT * FROM dps WHERE job_id = ? AND dp_x = ? AND dp_y = ?",
+            (job.job_id, dp_x, dp_y),
+        ).fetchone()
+        if prior is not None and int(prior["a"], 16) == s["a"] and int(prior["b"], 16) == s["b"]:
+            raise ShareError("copied_dp", "this distinguished point and representation were "
+                             "already submitted", True)
+        credit = float(1 << job.spec.dp_bits)
+        now = time.time()
+        a_hex, b_hex = hex(s["a"]), hex(s["b"])
+        cur = c.execute(
+            """INSERT INTO shares (job_id, key_id, nonce, length, dp_x, dp_y, a, b,
+               checkpoints, proof, credit, status, submitted_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (job.job_id, key_id, s["nonce"], s["length"], dp_x, dp_y, a_hex, b_hex,
+             json.dumps([[hex(x), hex(y)] for x, y in s["cps"]]),
+             s["proof"] if self.cfg.store_proofs else None, credit,
+             "verified" if job.verification == "stark" else "accepted", now))
+        share_id = cur.lastrowid
+        c.execute(
+            "UPDATE api_keys SET accepted_shares = accepted_shares + 1, last_used_at = ? WHERE key_id = ?",
+            (now, key_id),
+        )
+        solved = False
+        if prior is None:
+            c.execute(
+                "INSERT INTO dps (job_id, dp_x, dp_y, a, b, share_id, key_id) VALUES (?,?,?,?,?,?,?)",
+                (job.job_id, dp_x, dp_y, a_hex, b_hex, share_id, key_id),
+            )
+        else:
+            solved = self._collide(c, job, prior, share_id, s["a"], s["b"])
+        challenge = self._schedule_audits(
+            c, key_id, share_id, s["length"], job, accepted_before,
+        )
+        return ShareOutcome(
+            s["nonce"], "accepted", share_id=share_id, credit=credit,
+            solved=solved, challenge=challenge,
+        ), solved
+
     def _submit_one(self, key_id: str, job: Job, raw) -> ShareOutcome:
         s = self._check(job, raw, key_id)   # expensive part runs outside the write lock
-        n = job.spec.curve.n
-        credit = float(1 << job.spec.dp_bits)
-        dp_x, dp_y = hex(s["dp"][0]), hex(s["dp"][1])
         with self.db.tx() as c:
             jrow = c.execute("SELECT status FROM jobs WHERE job_id = ?", (job.job_id,)).fetchone()
-            if jrow["status"] != "active":
-                raise ShareError("job_" + jrow["status"], f"job is {jrow['status']}", False)
             krow = c.execute("SELECT status, accepted_shares FROM api_keys WHERE key_id = ?",
                              (key_id,)).fetchone()
-            if krow["status"] != "active":
-                raise ShareError("key_inactive", f"key is {krow['status']}", False)
-            dup = c.execute("SELECT share_id, dp_x, dp_y FROM shares WHERE job_id = ? AND key_id = ?"
-                            " AND nonce = ?", (job.job_id, key_id, s["nonce"])).fetchone()
-            if dup is not None:
-                if (dup["dp_x"], dup["dp_y"]) == (dp_x, dp_y):
-                    return ShareOutcome(s["nonce"], "duplicate", "duplicate",
-                                        "share already accepted", dup["share_id"], 0.0)
-                raise ShareError("nonce_reused", "nonce already used with a different result", True)
-            prior = c.execute("SELECT * FROM dps WHERE job_id = ? AND dp_x = ? AND dp_y = ?",
-                              (job.job_id, dp_x, dp_y)).fetchone()
-            if prior is not None and int(prior["a"], 16) == s["a"] and int(prior["b"], 16) == s["b"]:
-                # Same point, same representation: a copy of an existing DP.
-                raise ShareError("copied_dp", "this distinguished point and representation were "
-                                 "already submitted", True)
-            cur = c.execute(
-                """INSERT INTO shares (job_id, key_id, nonce, length, dp_x, dp_y, a, b,
-                   checkpoints, proof, credit, status, submitted_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (job.job_id, key_id, s["nonce"], s["length"], dp_x, dp_y, hex(s["a"]), hex(s["b"]),
-                 json.dumps([[hex(x), hex(y)] for x, y in s["cps"]]),
-                 s["proof"] if self.cfg.store_proofs else None, credit,
-                 "verified" if job.verification == "stark" else "accepted", time.time()))
-            share_id = cur.lastrowid
-            c.execute("UPDATE api_keys SET accepted_shares = accepted_shares + 1, last_used_at = ?"
-                      " WHERE key_id = ?", (time.time(), key_id))
-            solved = False
-            if prior is None:
-                c.execute("INSERT INTO dps (job_id, dp_x, dp_y, a, b, share_id, key_id)"
-                          " VALUES (?,?,?,?,?,?,?)",
-                          (job.job_id, dp_x, dp_y, hex(s["a"]), hex(s["b"]), share_id, key_id))
-            else:
-                solved = self._collide(c, job, prior, share_id, s["a"], s["b"])
-            challenge = self._schedule_audits(c, key_id, share_id, s["length"], job,
-                                              krow["accepted_shares"])
-        return ShareOutcome(s["nonce"], "accepted", share_id=share_id, credit=credit, solved=solved,
-                            challenge=challenge)
+            outcome, _ = self._commit_checked_in_tx(
+                c, key_id, job, jrow["status"], krow["status"], krow["accepted_shares"], s,
+            )
+            return outcome
 
     def _collide(self, c, job: Job, prior, share_id: int, a2: int, b2: int) -> bool:
         n = job.spec.curve.n
@@ -393,16 +466,21 @@ class Pool:
                       " VALUES (?,?, 'segment', ?, 'pending', ?)", (share_id, key_id, seg, now))
         return None
 
+    def _strike_in_tx(self, c, key_id: str, strikes: int, status: str, code: str, message: str) -> tuple[int, str]:
+        strikes += 1
+        c.execute("UPDATE api_keys SET strikes = ? WHERE key_id = ?", (strikes, key_id))
+        self.db.event(c, key_id, "strike", {"code": code, "message": message, "strikes": strikes})
+        if strikes >= self.cfg.max_strikes and status == "active":
+            self.keys.set_status(key_id, "suspended",
+                                 f"{strikes} invalid shares (last: {code})", conn=c)
+            status = "suspended"
+        return strikes, status
+
     def _strike(self, key_id: str, code: str, message: str) -> None:
         with self.db.tx() as c:
-            c.execute("UPDATE api_keys SET strikes = strikes + 1 WHERE key_id = ?", (key_id,))
             row = c.execute("SELECT strikes, status FROM api_keys WHERE key_id = ?",
                             (key_id,)).fetchone()
-            self.db.event(c, key_id, "strike", {"code": code, "message": message,
-                                                "strikes": row["strikes"]})
-            if row["strikes"] >= self.cfg.max_strikes and row["status"] == "active":
-                self.keys.set_status(key_id, "suspended",
-                                     f"{row['strikes']} invalid shares (last: {code})", conn=c)
+            self._strike_in_tx(c, key_id, row["strikes"], row["status"], code, message)
 
     # -------------------------------------------------------------- audits
     def audit_share(self, share_row, kind: str, segment: int | None) -> str | None:
@@ -442,13 +520,28 @@ class Pool:
 
     def run_pending_audits(self, limit: int = 100) -> int:
         done = 0
+        revoked_keys: set[str] = set()
         while done < limit:
-            row = self.db.one("SELECT * FROM audits WHERE status = 'pending' AND kind != 'proof'"
-                              " ORDER BY audit_id LIMIT 1")
-            if row is None:
+            batch = self.db.query(
+                "SELECT * FROM audits WHERE status = 'pending' AND kind != 'proof'"
+                " ORDER BY audit_id LIMIT ?",
+                (limit - done,),
+            )
+            if not batch:
                 break
-            self.run_audit(row)
-            done += 1
+            progressed = False
+            for row in batch:
+                if row["key_id"] in revoked_keys:
+                    continue
+                outcome = self.run_audit(row)
+                if outcome == "failed":
+                    revoked_keys.add(row["key_id"])
+                done += 1
+                progressed = True
+                if done >= limit:
+                    break
+            if not progressed:
+                break
         return done
 
     def run_audit(self, audit_row) -> str:

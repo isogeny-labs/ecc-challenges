@@ -32,6 +32,7 @@ import hashlib
 import logging
 import re
 
+from . import _rust_accel
 from .codec import PREFIX
 
 LOG = logging.getLogger(__name__)
@@ -45,6 +46,7 @@ MAX_RECORD_INDEX = (1 << 24) - 1
 MAX_BATCHES_PER_MERGE = 256
 PART_NAME = re.compile(r"^[0-9a-f]{3}$")
 HEX = re.compile(r"^[0-9a-f]{64}$")
+_PART_NAMES = tuple(f"{i:03x}" for i in range(1 << PART_BITS))
 
 
 class ConcurrentMerge(RuntimeError):
@@ -66,8 +68,11 @@ def fingerprint(point_key: bytes) -> bytes:
     return hashlib.sha256(point_key).digest()[:FINGERPRINT_BYTES]
 
 
+_DEFAULT_FINGERPRINT = fingerprint
+
+
 def part_of(entry: bytes) -> str:
-    return f"{int.from_bytes(entry[:2], 'big') >> (16 - PART_BITS):03x}"
+    return _PART_NAMES[(entry[0] << 4) | (entry[1] >> 4)]
 
 
 class CompactPointIndex:
@@ -194,8 +199,7 @@ class Merger:
 
         fresh: dict[str, list[bytes]] = {}
         for batch in pending:
-            for entry in self._entries(ns, batch):
-                fresh.setdefault(part_of(entry), []).append(entry)
+            self._append_fresh(ns, batch, fresh)
 
         parts = dict(old_parts)
         duplicates: dict[str, int] = {}
@@ -206,20 +210,28 @@ class Merger:
             entries = fresh[part]
             entries.sort()
             body = self.index.read_part(ns.id, part, old_parts[part]) if part in old_parts else b""
-            merged = [body[i:i + ENTRY_BYTES] for i in range(0, len(body), ENTRY_BYTES)]
-            merged.extend(entries)
-            merged.sort()  # two sorted runs: timsort merges them in linear time
+            if body:
+                merged = [body[i:i + ENTRY_BYTES] for i in range(0, len(body), ENTRY_BYTES)]
+                merged.extend(entries)
+                merged.sort()  # two sorted runs: timsort merges them in linear time
+            else:
+                merged = list(entries)
             # A part is a fingerprint range, so every match lies inside it.
+            # Because `entries` is sorted ascending, equal 8-byte fingerprints
+            # are contiguous and binary-search lower bounds advance monotonically.
             dropped: set[bytes] = set()
-            done: set[bytes] = set()
+            prev_fp = b""
+            lo = 0
+            merged_len = len(merged)
             for entry in entries:
                 fp = entry[:FINGERPRINT_BYTES]
-                if fp in done:
+                if fp == prev_fp:
                     continue
-                done.add(fp)
-                start = end = bisect_left(merged, fp)
-                while end < len(merged) and merged[end][:FINGERPRINT_BYTES] == fp:
+                prev_fp = fp
+                start = end = bisect_left(merged, fp, lo)
+                while end < merged_len and merged[end][:FINGERPRINT_BYTES] == fp:
                     end += 1
+                lo = end
                 if end - start < 2:
                     continue
                 groups += 1
@@ -308,6 +320,58 @@ class Merger:
                     found["leads"].add(lead)
         return found
 
+    def _append_fresh(self, ns, batch: dict, fresh: dict[str, list[bytes]]) -> None:
+        seq = batch["index_seq"]
+        if batch["record_bytes"] != ns.record_bytes or batch["records"] > MAX_RECORD_INDEX + 1:
+            raise RuntimeError("indexed batch does not fit the locator format")
+        if not 1 <= seq <= MAX_SEQ:
+            raise ValueError("locator is outside its 40/24-bit bounds")
+        raw = self.pipeline._raw(batch)
+        width = ns.record_bytes
+        if len(raw) != batch["records"] * width:
+            raise RuntimeError("indexed batch length differs from its record count")
+        if fingerprint is _DEFAULT_FINGERPRINT:
+            packed = _rust_accel.pointindex_entries_with_parts(raw, width, ns.field_bytes, seq)
+            if packed is not None:
+                entries_bytes, part_ids = packed
+                names = _PART_NAMES
+                for i, pid in enumerate(part_ids):
+                    part = names[pid]
+                    bucket = fresh.get(part)
+                    if bucket is None:
+                        fresh[part] = [entries_bytes[16 * i:16 * (i + 1)]]
+                    else:
+                        bucket.append(entries_bytes[16 * i:16 * (i + 1)])
+                return
+        for entry in self._entries_from_raw(ns, raw, seq, batch["records"]):
+            part = _PART_NAMES[(entry[0] << 4) | (entry[1] >> 4)]
+            bucket = fresh.get(part)
+            if bucket is None:
+                fresh[part] = [entry]
+            else:
+                bucket.append(entry)
+
+    @staticmethod
+    def _entries_from_raw(ns, raw: bytes, seq: int, count: int) -> list[bytes]:
+        if not 1 <= seq <= MAX_SEQ:
+            raise ValueError("locator is outside its 40/24-bit bounds")
+        width = ns.record_bytes
+        p_size = PREFIX.size
+        point_end = p_size + 2 * ns.field_bytes
+        seq_shifted = seq << 24
+        seen = set()
+        entries = []
+        append = entries.append
+        fp_fn = fingerprint
+        for index in range(count):
+            base = index * width
+            pw = raw[base + p_size:base + width]
+            if pw in seen:
+                continue  # counted as a within-batch duplicate at indexing
+            seen.add(pw)
+            append(fp_fn(raw[base + p_size:base + point_end]) + (seq_shifted | index).to_bytes(8, "big"))
+        return entries
+
     def _entries(self, ns, batch: dict) -> list[bytes]:
         seq = batch["index_seq"]
         if batch["record_bytes"] != ns.record_bytes or batch["records"] > MAX_RECORD_INDEX + 1:
@@ -316,17 +380,12 @@ class Merger:
         width = ns.record_bytes
         if len(raw) != batch["records"] * width:
             raise RuntimeError("indexed batch length differs from its record count")
-        point_end = PREFIX.size + 2 * ns.field_bytes
-        seen = set()
-        entries = []
-        for index in range(batch["records"]):
-            record = raw[index * width:(index + 1) * width]
-            point_key, witness = record[PREFIX.size:point_end], record[point_end:]
-            if (point_key, witness) in seen:
-                continue  # counted as a within-batch duplicate at indexing
-            seen.add((point_key, witness))
-            entries.append(fingerprint(point_key) + locator(seq, index))
-        return entries
+        if fingerprint is _DEFAULT_FINGERPRINT and 1 <= seq <= MAX_SEQ:
+            packed = _rust_accel.pointindex_entries_with_parts(raw, width, ns.field_bytes, seq)
+            if packed is not None:
+                entries_bytes, _ = packed
+                return [entries_bytes[i:i + 16] for i in range(0, len(entries_bytes), 16)]
+        return self._entries_from_raw(ns, raw, seq, batch["records"])
 
     def _member(self, ns, entry: bytes, by_seq: dict, raw_cache: dict) -> _Member:
         seq, index = split_locator(entry)

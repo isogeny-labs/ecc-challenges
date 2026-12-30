@@ -20,7 +20,8 @@ import re
 import time
 from uuid import UUID, uuid4
 
-from .codec import MAX_BATCH_BYTES, Record, canonical, pinned_namespace
+from . import _rust_accel
+from .codec import MAX_BATCH_BYTES, PREFIX, Record, canonical, pinned_namespace
 from .index import collision_lead_id
 from .service import Service
 
@@ -47,6 +48,7 @@ def _verifier_sha256() -> str:
     root = Path(__file__).parent
     result = hashlib.sha256()
     for name in (
+        "_rust_accel.py",
         "codec.py",
         "curves.py",
         "instances.py",
@@ -198,11 +200,11 @@ class Pipeline:
         if (
             ns.id != batch["namespace_id"]
             or ns.record_bytes != batch["record_bytes"]
-            or canonical(ns.public()) != canonical(batch["namespace_manifest"])
+            or ns._public_canonical != canonical(batch["namespace_manifest"])
         ):
             raise RuntimeError("batch namespace differs from the pinned registry")
         raw = self.archive.storage.get(self.archive.namespace_key(ns.id))
-        if raw != canonical(ns.public()):
+        if raw != ns._public_canonical:
             raise RuntimeError("archived namespace differs from the pinned registry")
         return ns
 
@@ -367,33 +369,83 @@ class Pipeline:
             return records
 
         resume = self._resume_count(batch, ns, raw)
-        prefix = hashlib.sha256(raw[:resume * ns.record_bytes])
+        rb = ns.record_bytes
+        p_size = PREFIX.size
+        prefix = hashlib.sha256(raw[:resume * rb])
         last_checkpoint = time.monotonic()
         since_checkpoint = 0
-        checked_witnesses = {(ns.point_key(r), ns.witness(r)) for r in records[:resume]}
-        for index in range(resume, len(records)):
-            try:
-                witness = (ns.point_key(records[index]), ns.witness(records[index]))
-                if witness not in checked_witnesses:
-                    ns.verify(records[index])
-                    checked_witnesses.add(witness)
-                ns.check_trail(records[index], str(batch["run_id"]))
-            except ValueError as exc:
-                raise InvalidBatch(
-                    f"DP record {index} fails verification: {exc}"
-                ) from exc
-            start = index * ns.record_bytes
-            prefix.update(raw[start:start + ns.record_bytes])
-            since_checkpoint += 1
+        run_id = batch["run_id"]
+        run_uuid = run_id if isinstance(run_id, UUID) else UUID(str(run_id))
+
+        total = len(records)
+        cursor = resume
+        used_rust = True
+        while cursor < total:
+            chunk_end = min(total, cursor + CHECKPOINT_RECORDS)
+            handled, fail_idx, err_msg = _rust_accel.verify_v2_batch_range(
+                ns.instance._rust_handle,
+                ns.walk_version,
+                ns.dp_bits,
+                ns.dp_shift,
+                ns.field_bytes,
+                ns.scalar_bytes,
+                ns._id_bytes,
+                run_uuid.bytes,
+                raw,
+                cursor,
+                chunk_end,
+                check_trails=True,
+            )
+            if not handled:
+                used_rust = False
+                break
+            if err_msg is not None:
+                raise InvalidBatch(f"DP record {fail_idx} fails verification: {err_msg}")
+            prefix.update(raw[cursor * rb:chunk_end * rb])
+            since_checkpoint += chunk_end - cursor
+            cursor = chunk_end
             if (
                 since_checkpoint >= CHECKPOINT_RECORDS
                 or time.monotonic() - last_checkpoint >= CHECKPOINT_SECONDS
             ):
                 self._checkpoint(
-                    batch, ns, token, index + 1, prefix.copy().hexdigest()
+                    batch, ns, token, cursor, prefix.copy().hexdigest()
                 )
                 last_checkpoint = time.monotonic()
                 since_checkpoint = 0
+
+        if not used_rust:
+            checked_witnesses = {
+                raw[i * rb + p_size:(i + 1) * rb] for i in range(cursor)
+            }
+            checked_trails = set()
+            for index in range(cursor, total):
+                start = index * rb
+                rec = records[index]
+                try:
+                    witness = raw[start + p_size:start + rb]
+                    if witness not in checked_witnesses:
+                        ns.verify(rec)
+                        checked_witnesses.add(witness)
+                    trail_key = (rec.trail_id, rec.b)
+                    if trail_key not in checked_trails:
+                        ns.check_trail(rec, run_uuid)
+                        checked_trails.add(trail_key)
+                except ValueError as exc:
+                    raise InvalidBatch(
+                        f"DP record {index} fails verification: {exc}"
+                    ) from exc
+                prefix.update(raw[start:start + rb])
+                since_checkpoint += 1
+                if (
+                    since_checkpoint >= CHECKPOINT_RECORDS
+                    or time.monotonic() - last_checkpoint >= CHECKPOINT_SECONDS
+                ):
+                    self._checkpoint(
+                        batch, ns, token, index + 1, prefix.copy().hexdigest()
+                    )
+                    last_checkpoint = time.monotonic()
+                    since_checkpoint = 0
 
         self._touch(batch, token)
         verified_key = self.archive.put_receipt(

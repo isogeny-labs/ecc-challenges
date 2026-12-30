@@ -14,6 +14,7 @@ import math
 import struct
 from uuid import UUID
 
+from . import _rust_accel
 from .instances import get_instance
 
 MAX_BATCH_BYTES = 1024 * 1024
@@ -41,6 +42,7 @@ WALK_IDS = {
 }
 WALK_V2_ID = WALK_IDS[WALK_V2]
 WALKS = tuple(WALK_IDS.values())
+WALK_VERSION_BY_ID = {identity: version for version, identity in WALK_IDS.items()}
 NEGATION_PARAMETERS = {
     "lookahead_attempts": 4,
     "cycle_window": 32,
@@ -136,7 +138,7 @@ class Namespace:
                 raise ValueError("specify only one walk selector")
             walk_version = walk
         if isinstance(walk_version, str):
-            walk_version = {identity: version for version, identity in WALK_IDS.items()}.get(walk_version)
+            walk_version = WALK_VERSION_BY_ID.get(walk_version)
             if walk_version is None:
                 raise ValueError("unknown walk version")
         if walk_version is None:
@@ -239,6 +241,16 @@ class Namespace:
                       "record_bytes": self.record_bytes},
         }
         self.id = hashlib.sha256(canonical(self.binding)).hexdigest()
+        self._id_bytes = bytes.fromhex(self.id)
+        self._start_prefix = b"ecc-start-v2:" + self._id_bytes
+        self._coord_limit = (
+            self.instance.modulus if self.instance.field_kind == "prime" else 1 << self.instance.bits
+        )
+        self._prime_half_modulus = (
+            (self.instance.modulus - 1) // 2 if self.instance.field_kind == "prime" else 0
+        )
+        self._dp_mask = (1 << self.dp_bits) - 1
+        self._public_canonical = canonical(self.public())
 
     def _supersede(self, fields: dict) -> None:
         """Restore an earlier revision of this walk's descriptor and re-derive
@@ -254,22 +266,27 @@ class Namespace:
                 "backends": ["cpu", "cuda"]}
 
     def point_key(self, record: Record) -> bytes:
-        return b"".join(v.to_bytes(self.field_bytes, "big") for v in record.point)
+        x, y = record.point
+        fb = self.field_bytes
+        return x.to_bytes(fb, "big") + y.to_bytes(fb, "big")
 
     def witness(self, record: Record) -> bytes:
-        return record.a.to_bytes(self.scalar_bytes, "big") + record.b.to_bytes(self.scalar_bytes, "big")
+        sb = self.scalar_bytes
+        return record.a.to_bytes(sb, "big") + record.b.to_bytes(sb, "big")
 
     def canonical_sign(self, point: tuple[int, int]) -> bool:
         """True if the point is the representative of {P, -P} that V4 stores."""
         x, y = point
         if self.instance.field_kind == "prime":
-            return y <= (self.instance.modulus - 1) // 2
+            return y <= self._prime_half_modulus
         return (x ^ y) >= y
 
     def selector(self, point: tuple[int, int]) -> bytes:
         if self.walk_version == WALK_V5:
             point = self.canonical_point(point)[0]
-        return hashlib.sha256(b"".join(v.to_bytes(self.field_bytes, "big") for v in point)).digest()
+        x, y = point
+        fb = self.field_bytes
+        return hashlib.sha256(x.to_bytes(fb, "big") + y.to_bytes(fb, "big")).digest()
 
     def canonical_point(self, point):
         """Return the smaller-y member of {P, -P} and whether it was negated."""
@@ -295,8 +312,8 @@ class Namespace:
         if point is None:
             return False
         if self.walk_version in (WALK_V3, WALK_V4):
-            return (point[0] >> self.dp_shift) & ((1 << self.dp_bits) - 1) == 0
-        return int.from_bytes(self.selector(point)[-5:], "big") & ((1 << self.dp_bits) - 1) == 0
+            return (point[0] >> self.dp_shift) & self._dp_mask == 0
+        return int.from_bytes(self.selector(point)[-5:], "big") & self._dp_mask == 0
 
     def encode(self, record: Record) -> bytes:
         self.check_record(record)
@@ -308,40 +325,122 @@ class Namespace:
             raise ValueError("invalid trail identity or step count")
         if not isinstance(record.point, tuple) or len(record.point) != 2:
             raise ValueError("DP witness must be a finite affine coordinate pair")
-        limit = self.instance.modulus if self.instance.field_kind == "prime" else 1 << self.instance.bits
-        if any(type(value) is not int or not 0 <= value < limit for value in record.point):
+        x, y = record.point
+        limit = self._coord_limit
+        if type(x) is not int or type(y) is not int or not (0 <= x < limit and 0 <= y < limit):
             raise ValueError("noncanonical affine coordinate")
+        n = self.instance.n
         if (type(record.a) is not int or type(record.b) is not int
-                or not 0 <= record.a < self.instance.n or not 0 <= record.b < self.instance.n):
+                or not 0 <= record.a < n or not 0 <= record.b < n):
             raise ValueError("noncanonical subgroup coefficient")
+        if self.walk_version == WALK_V5:
+            rep, negated = self.canonical_point(record.point)
+            fb = self.field_bytes
+            digest = hashlib.sha256(rep[0].to_bytes(fb, "big") + rep[1].to_bytes(fb, "big")).digest()
+            if int.from_bytes(digest[-5:], "big") & self._dp_mask != 0:
+                raise ValueError("point does not satisfy the namespace DP predicate")
+            if negated:
+                raise ValueError("point is not the canonical class representative")
+            return
         if not self.distinguished(record.point):
             raise ValueError("point does not satisfy the namespace DP predicate")
         if self.walk_version == WALK_V4 and not self.canonical_sign(record.point):
             raise ValueError("point is not the canonical representative of its +/- class")
-        if self.walk_version == WALK_V5 and self.canonical_point(record.point)[1]:
-            raise ValueError("point is not the canonical class representative")
+
+    def validate_records_bytes(self, data: bytes, *, max_bytes: int | None = MAX_BATCH_BYTES) -> int:
+        """Validate canonical record structure and DP predicates without building Record lists."""
+        if not data or (max_bytes is not None and len(data) > max_bytes) or len(data) % self.record_bytes:
+            raise ValueError("batch must contain whole namespace records within the byte limit")
+        if _rust_accel.decode_check_v2_batch(
+            self.instance._rust_handle,
+            self.walk_version,
+            self.dp_bits,
+            self.dp_shift,
+            self.field_bytes,
+            self.scalar_bytes,
+            data,
+        ):
+            return len(data) // self.record_bytes
+        self.decode(data)
+        return len(data) // self.record_bytes
 
     def decode(self, data: bytes) -> list[Record]:
-        if not data or len(data) > MAX_BATCH_BYTES or len(data) % self.record_bytes:
+        rb = self.record_bytes
+        if not data or len(data) > MAX_BATCH_BYTES or len(data) % rb:
             raise ValueError("batch must contain whole namespace records within the byte limit")
+        fb = self.field_bytes
+        sb = self.scalar_bytes
+        p_size = PREFIX.size
+        o_y = p_size + fb
+        o_a = o_y + fb
+        o_b = o_a + sb
+        unpack = PREFIX.unpack_from
+        from_bytes = int.from_bytes
+
+        if _rust_accel.decode_check_v2_batch(
+            self.instance._rust_handle,
+            self.walk_version,
+            self.dp_bits,
+            self.dp_shift,
+            fb,
+            sb,
+            data,
+        ):
+            result = []
+            append = result.append
+            for offset in range(0, len(data), rb):
+                trail, steps = unpack(data, offset)
+                x = from_bytes(data[offset + p_size:offset + o_y], "big")
+                y = from_bytes(data[offset + o_y:offset + o_a], "big")
+                a = from_bytes(data[offset + o_a:offset + o_b], "big")
+                b = from_bytes(data[offset + o_b:offset + rb], "big")
+                append(Record(trail, steps, (x, y), a, b))
+            return result
+
+        limit = self._coord_limit
+        n = self.instance.n
+        dp_mask = self._dp_mask
+        wv = self.walk_version
+        dp_shift = self.dp_shift
+        sha256 = hashlib.sha256
         result = []
-        for offset in range(0, len(data), self.record_bytes):
-            trail, steps = PREFIX.unpack_from(data, offset)
-            cursor = offset + PREFIX.size
-            values = []
-            for width in (self.field_bytes, self.field_bytes, self.scalar_bytes, self.scalar_bytes):
-                values.append(int.from_bytes(data[cursor:cursor + width], "big"))
-                cursor += width
-            record = Record(trail, steps, (values[0], values[1]), values[2], values[3])
-            self.check_record(record)
-            result.append(record)
+        append = result.append
+        for offset in range(0, len(data), rb):
+            trail, steps = unpack(data, offset)
+            if not 1 <= steps <= MAX_TRAIL_STEPS:
+                raise ValueError("invalid trail identity or step count")
+            x = from_bytes(data[offset + p_size:offset + o_y], "big")
+            y = from_bytes(data[offset + o_y:offset + o_a], "big")
+            if x >= limit or y >= limit:
+                raise ValueError("noncanonical affine coordinate")
+            a = from_bytes(data[offset + o_a:offset + o_b], "big")
+            b = from_bytes(data[offset + o_b:offset + rb], "big")
+            if a >= n or b >= n:
+                raise ValueError("noncanonical subgroup coefficient")
+            pt = (x, y)
+            if wv == WALK_V2:
+                if from_bytes(sha256(data[offset + p_size:offset + o_a]).digest()[-5:], "big") & dp_mask != 0:
+                    raise ValueError("point does not satisfy the namespace DP predicate")
+            elif wv in (WALK_V3, WALK_V4):
+                if (x >> dp_shift) & dp_mask != 0:
+                    raise ValueError("point does not satisfy the namespace DP predicate")
+                if wv == WALK_V4 and not self.canonical_sign(pt):
+                    raise ValueError("point is not the canonical representative of its +/- class")
+            else:
+                rep, negated = self.canonical_point(pt)
+                digest = sha256(rep[0].to_bytes(fb, "big") + rep[1].to_bytes(fb, "big")).digest()
+                if from_bytes(digest[-5:], "big") & dp_mask != 0:
+                    raise ValueError("point does not satisfy the namespace DP predicate")
+                if negated:
+                    raise ValueError("point is not the canonical class representative")
+            append(Record(trail, steps, pt, a, b))
         return result
 
     def verify(self, record: Record) -> None:
         self.check_record(record)
         if not self.instance.on_curve(record.point):
             raise ValueError("point is not on the assigned curve")
-        if self.instance.mul2(record.a, record.b) != record.point:
+        if not self.instance.mul2_equals(record.a, record.b, record.point):
             raise ValueError("point does not equal aG+bQ")
 
     @lru_cache(maxsize=1)
@@ -353,14 +452,13 @@ class Namespace:
         a, b = self.escape
         return (self.instance.mul(a, self.instance.G), a, b)
 
-    def _start_seed(self, run_id: str, trail_id: int, counter: int) -> bytes:
-        run = UUID(str(run_id))
+    def _start_seed(self, run_id: str | UUID, trail_id: int, counter: int) -> bytes:
+        run_bytes = run_id.bytes if isinstance(run_id, UUID) else UUID(str(run_id)).bytes
         if type(trail_id) is not int or not 0 <= trail_id < 1 << 64:
             raise ValueError("trail ID out of range")
-        return (b"ecc-start-v2:" + bytes.fromhex(self.id) + run.bytes
-                + trail_id.to_bytes(8, "little") + bytes([counter]))
+        return self._start_prefix + run_bytes + trail_id.to_bytes(8, "little") + bytes([counter])
 
-    def start(self, run_id: str, trail_id: int) -> Record:
+    def start(self, run_id: str | UUID, trail_id: int) -> Record:
         for counter in range(256):
             seed = self._start_seed(run_id, trail_id, counter)
             a = derive_scalar(seed + b"a", self.instance.n)
@@ -375,19 +473,21 @@ class Namespace:
                 return Record(trail_id, 0, point, a, b)
         raise RuntimeError("unable to derive a finite trail start")
 
-    def check_trail(self, record: Record, run_id: str) -> None:
+    def check_trail(self, record: Record, run_id: str | UUID) -> None:
         """Jumps add only multiples of G, so b is fixed for a whole trail: a DP
         must carry the b of the start this run's trail ID derives."""
         # The V4 negation map flips the sign of b with the point, so a trail's
         # b is the start's b or its negative.
         n = self.instance.n
-        accepted = (lambda b0: {b0, (n - b0) % n}) if self.negation else (lambda b0: {b0})
+        rb = record.b
         seed = self._start_seed(run_id, record.trail_id, 0)
-        if record.b in accepted(derive_scalar(seed + b"b", n, nonzero=True)):
+        b0 = derive_scalar(seed + b"b", n, nonzero=True)
+        if rb == b0 or (self.negation and rb == (n - b0) % n):
             return
         # Counter 0 yields the point at infinity with probability ~1/n; only
         # then does the start use a later counter.
-        if record.b not in accepted(self.start(run_id, record.trail_id).b):
+        b_start = self.start(run_id, record.trail_id).b
+        if rb != b_start and not (self.negation and rb == (n - b_start) % n):
             raise ValueError("DP b does not match its trail start")
 
     def _solve(self, sign: int, pairs):
@@ -434,7 +534,7 @@ def namespace(campaign: str, dp_bits: int | None = None, walk_version: int | str
     if walk_version is None:
         walk_version = DEFAULT_WALKS.get(instance.id, WALK_V2)
     if isinstance(walk_version, str):
-        walk_version = {identity: version for version, identity in WALK_IDS.items()}.get(walk_version)
+        walk_version = WALK_VERSION_BY_ID.get(walk_version)
         if walk_version is None:
             raise ValueError("unknown walk version")
     if dp_bits is None and walk_version in WALK_IDS:
@@ -469,8 +569,7 @@ def pinned_namespace(campaign: str, manifest: dict) -> Namespace:
     if type(dp_bits) is not int:
         raise ValueError("pinned manifest has no DP bit count")
     # Manifests written before walk versions existed carry the V2 id.
-    versions = {identity: version for version, identity in WALK_IDS.items()}
-    version = versions.get(walk.get("id"))
+    version = WALK_VERSION_BY_ID.get(walk.get("id"))
     if version is None:
         raise ValueError("pinned manifest names an unknown walk")
     current = namespace(campaign, dp_bits, version)

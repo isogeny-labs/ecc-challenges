@@ -396,34 +396,42 @@ def parse_segment(ns, body, archive_prefix, expected_sha256=None):
         batch: bytearray(source["records"])
         for batch, source in sources.items()
     }
+    by_uuid_bytes = {
+        UUID(batch).bytes: (source["records"], raw_batches[batch], seen[batch])
+        for batch, source in sources.items()
+    }
     previous = None
     start = 12 + length
     width = header["row_bytes"]
+    rb = ns.record_bytes
+    p_size = PREFIX.size
+    unpack_u32 = U32.unpack_from
+    record_slices = []
+    append_rec = record_slices.append
     for offset in range(start, len(body), width):
-        row = body[offset:offset + width]
-        order = _sort_key(row, ns.record_bytes)
+        rec_bytes = body[offset:offset + rb]
+        ref_bytes = body[offset + rb:offset + width]
+        order = rec_bytes[p_size:] + rec_bytes[:p_size] + ref_bytes
         if previous is not None and order < previous:
             raise ValueError("segment rows are not sorted")
         previous = order
-        ns.decode(row[:ns.record_bytes])
-        batch = str(UUID(
-            bytes=row[ns.record_bytes:ns.record_bytes + 16],
-        ))
-        ordinal = U32.unpack_from(row, ns.record_bytes + 16)[0]
-        source = sources.get(batch)
-        if (
-            source is None
-            or ordinal >= source["records"]
-            or seen[batch][ordinal]
-        ):
+        append_rec(rec_bytes)
+        target = by_uuid_bytes.get(ref_bytes[:16])
+        ordinal = unpack_u32(ref_bytes, 16)[0]
+        if target is None:
             raise ValueError(
                 "segment row has an unknown or repeated source location"
             )
-        seen[batch][ordinal] = 1
-        raw_offset = ordinal * ns.record_bytes
-        raw_batches[batch][raw_offset:raw_offset + ns.record_bytes] = (
-            row[:ns.record_bytes]
-        )
+        max_records, raw_buf, seen_buf = target
+        if ordinal >= max_records or seen_buf[ordinal]:
+            raise ValueError(
+                "segment row has an unknown or repeated source location"
+            )
+        seen_buf[ordinal] = 1
+        raw_offset = ordinal * rb
+        raw_buf[raw_offset:raw_offset + rb] = rec_bytes
+    if record_slices:
+        ns.validate_records_bytes(b"".join(record_slices), max_bytes=None)
     for batch, source in sources.items():
         if (
             not all(seen[batch])

@@ -121,7 +121,7 @@ def rank(accounts: dict[int, dict], sigma_rows, generic_rows, limit: int = LIMIT
         if table["named_total"] or table["hidden"]["accounts"]:
             challenge_tables[challenge] = {
                 "id": challenge,
-                "name": BY_ID[challenge].public()["name"],
+                "name": BY_ID[challenge].name,
                 "field_bits": BY_ID[challenge].field_bits,
                 **table,
             }
