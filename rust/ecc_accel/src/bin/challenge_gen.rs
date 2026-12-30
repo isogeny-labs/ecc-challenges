@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::Read;
 
-use ecc_accel::{AffinePt, CurveCtx, FpCtx, Gf2mCtx, U512};
+use ecc_accel::{AffinePt, CurveCtx, FpCtx, Gf2mCtx, ProjPt, U512};
 
 // ============================================================================
 // U512 helpers
@@ -82,6 +82,38 @@ fn div_rem(a: &U512, b: &U512) -> (U512, U512) {
     (q, r)
 }
 
+/// Deterministic Miller-Rabin for n < 2^64 (known 12-base set).
+fn is_probable_prime64(n: u64) -> bool {
+    if n < 2 {
+        return false;
+    }
+    for p in [2u64, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37] {
+        if n % p == 0 {
+            return n == p;
+        }
+    }
+    let mut d = n - 1;
+    let mut twos = 0u32;
+    while d & 1 == 0 {
+        d >>= 1;
+        twos += 1;
+    }
+    'base: for a in [2u64, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37] {
+        let mut x = pow_mod64(a % n, &u(d), n);
+        if x == 1 || x == n - 1 {
+            continue;
+        }
+        for _ in 1..twos {
+            x = mul_mod64(x, x, n);
+            if x == n - 1 {
+                continue 'base;
+            }
+        }
+        return false;
+    }
+    true
+}
+
 fn div_rem_small(a: &U512, d: u64) -> (U512, u64) {
     let mut rem = 0u128;
     let mut out = [0u64; 8];
@@ -106,6 +138,9 @@ fn mul_small(a: &U512, s: u64) -> U512 {
 
 /// Modular multiplication by shift-and-add (factoring only; not constant-time).
 fn mul_mod(a: &U512, b: &U512, m: &U512) -> U512 {
+    if m.bit_len() <= 64 {
+        return u(mul_mod64(a.0[0], b.0[0], m.0[0]));
+    }
     let mut acc = U512::ZERO;
     let mut cur = a.rem_general(m);
     for i in 0..b.bit_len() {
@@ -117,13 +152,33 @@ fn mul_mod(a: &U512, b: &U512, m: &U512) -> U512 {
     acc
 }
 
-fn pow_mod(mut base: U512, exp: &U512, m: &U512) -> U512 {
-    base = base.rem_general(m);
+#[inline]
+fn mul_mod64(a: u64, b: u64, m: u64) -> u64 {
+    ((a as u128 * b as u128) % m as u128) as u64
+}
+
+fn pow_mod(base: U512, exp: &U512, m: &U512) -> U512 {
+    if m.bit_len() <= 64 {
+        return u(pow_mod64(base.0[0] % m.0[0], exp, m.0[0]));
+    }
+    let mut base = base.rem_general(m);
     let mut acc = U512::ONE;
     for i in (0..exp.bit_len()).rev() {
         acc = mul_mod(&acc, &acc, m);
         if exp.bit(i) {
             acc = mul_mod(&acc, &base, m);
+        }
+    }
+    let _ = &mut base;
+    acc
+}
+
+fn pow_mod64(mut base: u64, exp: &U512, m: u64) -> u64 {
+    let mut acc = 1u64;
+    for i in (0..exp.bit_len()).rev() {
+        acc = mul_mod64(acc, acc, m);
+        if exp.bit(i) {
+            acc = mul_mod64(acc, base, m);
         }
     }
     acc
@@ -229,6 +284,9 @@ fn is_probable_prime(n: &U512, rng: &mut Rng) -> bool {
         if r == 0 {
             return *n == u(p);
         }
+    }
+    if n.bit_len() <= 64 {
+        return is_probable_prime64(n.0[0]);
     }
     let mut d = n.sub_raw(&U512::ONE).0;
     let mut twos = 0usize;
@@ -350,6 +408,9 @@ fn pollard_rho(n: &U512, rng: &mut Rng) -> U512 {
     if is_even(n) {
         return u(2);
     }
+    if n.bit_len() <= 64 {
+        return u(pollard_rho64(n.0[0], rng));
+    }
     loop {
         let mut x = rng.below(&n.sub_raw(&u(3)).0).add_mod(&u(2), n);
         let mut y = x;
@@ -366,6 +427,39 @@ fn pollard_rho(n: &U512, rng: &mut Rng) -> U512 {
             }
         }
         if d != U512::ONE && d != *n {
+            return d;
+        }
+    }
+}
+
+fn pollard_rho64(n: u64, rng: &mut Rng) -> u64 {
+    if n & 1 == 0 {
+        return 2;
+    }
+    let mut gcd64 = |a: u64, b: u64| -> u64 {
+        let (mut a, mut b) = (a, b);
+        while b != 0 {
+            let r = a % b;
+            a = b;
+            b = r;
+        }
+        a
+    };
+    loop {
+        let mut x = 2 + rng.next() % (n - 3);
+        let mut y = x;
+        let c = 1 + rng.next() % (n - 1);
+        let mut d = 1u64;
+        for _ in 0..(1u32 << 20) {
+            x = (mul_mod64(x, x, n) + c) % n;
+            y = (mul_mod64(y, y, n) + c) % n;
+            y = (mul_mod64(y, y, n) + c) % n;
+            d = gcd64(x.abs_diff(y), n);
+            if d != 1 {
+                break;
+            }
+        }
+        if d != 1 && d != n {
             return d;
         }
     }
@@ -534,27 +628,55 @@ fn point_order(ctx: &CurveCtx, point: &AffinePt, q: &U512, rng: &mut Rng) -> Opt
     let m = isqrt(&width).add_mod(&U512::ONE, &MAX512);
     let m64 = m.low_window(0, 64);
 
-    // baby steps j*P; the point at infinity is keyed by (0, 0)
-    let mut baby: HashMap<(U512, U512), u64> = HashMap::new();
-    let mut acc: Option<AffinePt> = None;
-    for j in 0..=m64 {
-        let key = match acc {
-            None => (U512::ZERO, U512::ZERO),
-            Some(pt) => (pt.x, pt.y),
-        };
-        baby.entry(key).or_insert(j);
-        acc = ctx.add_affine_raw(acc, Some(*point));
+    // Baby steps j*P as one projective chain, batch-converted with a single
+    // field inversion (Montgomery trick) instead of one inversion per step.
+    let p_int = ctx.to_internal_pt(point);
+    let one_z = ctx.one_z();
+    let mut baby_proj: Vec<Option<ProjPt>> = Vec::with_capacity((m64 + 1) as usize);
+    baby_proj.push(None); // j = 0 is the identity
+    let mut acc = Some(ProjPt { x: p_int.x, y: p_int.y, z: one_z });
+    for _ in 1..=m64 {
+        baby_proj.push(acc);
+        acc = ctx.proj_add_affine(acc, p_int);
     }
-    // giant steps (lo + i*m)*P
+    let t_baby = std::time::Instant::now();
+    let baby_aff = ctx.batch_to_internal_affine(&baby_proj);
+    if std::env::var("CG_TIME").is_ok() { eprintln!("baby chain+convert: {:?} (m={})", t_baby.elapsed(), m64); }
+    let mut baby: HashMap<(U512, U512), u64> = HashMap::with_capacity((m64 + 1) as usize);
+    baby.insert((U512::ZERO, U512::ZERO), 0);
+    for (j, pt) in baby_aff.iter().enumerate().skip(1) {
+        if let Some(pt) = pt {
+            baby.entry((pt.x, pt.y)).or_insert(j as u64);
+        }
+    }
+
+    // Giant steps (lo + i*m)*P, likewise one projective chain.
     let giant = ctx.mul_raw(m, Some(*point));
-    let mut cur = ctx.mul_raw(lo, Some(*point));
-    for i in 0..=(m64 + 1) {
-        let key = match cur {
+    let cur0 = ctx.mul_raw(lo, Some(*point));
+    let mut giant_proj: Vec<Option<ProjPt>> = Vec::with_capacity((m64 + 2) as usize);
+    let mut cur: Option<ProjPt> = cur0
+        .map(|p| ctx.to_internal_pt(&p))
+        .map(|p| ProjPt { x: p.x, y: p.y, z: one_z });
+    let giant_int = giant.map(|p| ctx.to_internal_pt(&p));
+    for _ in 0..=(m64 + 1) {
+        giant_proj.push(cur);
+        cur = match (cur, giant_int) {
+            (Some(c), Some(g)) => ctx.proj_add_affine(Some(c), g),
+            (None, Some(g)) => Some(ProjPt { x: g.x, y: g.y, z: one_z }),
+            (c, None) => c,
+        };
+    }
+    let t_giant = std::time::Instant::now();
+    let giant_aff = ctx.batch_to_internal_affine(&giant_proj);
+    if std::env::var("CG_TIME").is_ok() { eprintln!("giant chain+convert: {:?}", t_giant.elapsed()); }
+
+    for (i, pt) in giant_aff.iter().enumerate() {
+        let key = match pt {
             None => (U512::ZERO, U512::ZERO),
             Some(pt) => (pt.x, pt.y),
         };
         if let Some(&j) = baby.get(&key) {
-            let im = mul_small(&m, i);
+            let im = mul_small(&m, i as u64);
             let ksum = lo.add_mod(&im, &MAX512);
             if ksum >= u(j) {
                 let mut k = ksum.sub_raw(&u(j)).0;
@@ -573,7 +695,6 @@ fn point_order(ctx: &CurveCtx, point: &AffinePt, q: &U512, rng: &mut Rng) -> Opt
                 }
             }
         }
-        cur = ctx.add_affine_raw(cur, giant);
     }
     None
 }

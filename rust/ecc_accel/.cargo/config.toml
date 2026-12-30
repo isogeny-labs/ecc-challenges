@@ -1,0 +1,4 @@
+# Native codegen: the GF(2^m) carryless-multiply paths (PMULL/PCLMULQDQ) and
+# the wide-integer arithmetic in this crate are instruction-sensitive.
+[build]
+rustflags = ["-C", "target-cpu=native"]

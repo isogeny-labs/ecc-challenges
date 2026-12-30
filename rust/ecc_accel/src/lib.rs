@@ -733,6 +733,9 @@ pub struct Gf2mCtx {
     pub modulus: U512,
     pub top_limb_mask: u64,
     pub sparse_shifts: Option<Vec<usize>>,
+    /// Degree <= 64 fast path: T[j][v] = v*x^(bits + 8j) mod f, so reducing a
+    /// <2^128 product is eight table lookups instead of a bit-at-a-time loop.
+    narrow_reduce: Option<Box<[[u128; 256]; 8]>>,
 }
 
 impl Gf2mCtx {
@@ -757,12 +760,33 @@ impl Gf2mCtx {
             }
         }
         let sparse_shifts = if shifts.len() <= 12 { Some(shifts) } else { None };
+        let narrow_reduce = if bits <= 64 {
+            let f128 = modulus.0[0] as u128 | ((modulus.0[1] as u128) << 64);
+            let mut t = Box::new([[0u128; 256]; 8]);
+            for j in 0..8 {
+                for v in 1..256u128 {
+                    // T[j][v] = v*x^(bits + 8j) mod f; the shift fits u128
+                    // because bits + 8j + 8 <= 128.
+                    let mut acc = v << (bits + 8 * j);
+                    for i in (bits..128).rev() {
+                        if (acc >> i) & 1 == 1 {
+                            acc ^= f128 << (i - bits);
+                        }
+                    }
+                    t[j][v as usize] = acc;
+                }
+            }
+            Some(t)
+        } else {
+            None
+        };
         Some(Self {
             bits,
             limbs,
             modulus,
             top_limb_mask,
             sparse_shifts,
+            narrow_reduce,
         })
     }
 
@@ -864,7 +888,35 @@ impl Gf2mCtx {
     }
 
     #[inline]
+    #[inline]
+    fn mul_narrow(&self, a: &U512, b: &U512) -> U512 {
+        let m = self.bits;
+        let mut prod = clmul64(a.0[0], b.0[0]);
+        if let Some(ref table) = self.narrow_reduce {
+            let lo_mask = (1u128 << m) - 1;
+            let hi = prod >> m;
+            let mut acc = prod & lo_mask;
+            for j in (0..8).rev() {
+                let v = ((hi >> (8 * j)) & 0xff) as usize;
+                if v != 0 {
+                    acc ^= table[j][v];
+                }
+            }
+            return U512([acc as u64, (acc >> 64) as u64, 0, 0, 0, 0, 0, 0]);
+        }
+        let modulus = self.modulus.0[0] as u128 | ((self.modulus.0[1] as u128) << 64);
+        for i in (m..128).rev() {
+            if (prod >> i) & 1 == 1 {
+                prod ^= modulus << (i - m);
+            }
+        }
+        U512([prod as u64, (prod >> 64) as u64, 0, 0, 0, 0, 0, 0])
+    }
+
     pub fn mul(&self, a: &U512, b: &U512) -> U512 {
+        if self.bits <= 64 {
+            return self.mul_narrow(a, b);
+        }
         let l = self.limbs;
         let mut prod = [0u64; 16];
         for i in 0..l {
@@ -886,6 +938,9 @@ impl Gf2mCtx {
 
     #[inline]
     pub fn sqr(&self, a: &U512) -> U512 {
+        if self.bits <= 64 {
+            return self.mul_narrow(a, a);
+        }
         let l = self.limbs;
         let mut prod = [0u64; 16];
         for i in 0..l {
@@ -903,6 +958,9 @@ impl Gf2mCtx {
     pub fn inv(&self, a: &U512) -> Option<U512> {
         if a.is_zero() {
             return None;
+        }
+        if self.bits <= 63 {
+            return self.inv_narrow(a);
         }
         let mut u = *a;
         let mut v = self.modulus;
@@ -944,6 +1002,38 @@ impl Gf2mCtx {
         let mut buf = [0u64; 16];
         buf[..8].copy_from_slice(&g1.0);
         Some(self.reduce_1024(buf))
+    }
+
+    /// Narrow (degree <= 64) inverse: same almost-inverse EGCD on u128 limbs.
+    #[inline]
+    fn inv_narrow(&self, a: &U512) -> Option<U512> {
+        let modulus = self.modulus.0[0] as u128 | ((self.modulus.0[1] as u128) << 64);
+        let mut u = a.0[0] as u128 | ((a.0[1] as u128) << 64);
+        let mut v = modulus;
+        let (mut g1, mut g2) = (1u128, 0u128);
+        while u != 1 {
+            if u == 0 {
+                return None;
+            }
+            let mut du = 128 - u.leading_zeros() as usize;
+            let mut dv = 128 - v.leading_zeros() as usize;
+            if du < dv {
+                core::mem::swap(&mut u, &mut v);
+                core::mem::swap(&mut g1, &mut g2);
+                core::mem::swap(&mut du, &mut dv);
+            }
+            let shift = du - dv;
+            u ^= v << shift;
+            g1 ^= g2 << shift;
+        }
+        // g1 may have degree >= bits; reduce.
+        let m = self.bits;
+        for i in (m..128).rev() {
+            if (g1 >> i) & 1 == 1 {
+                g1 ^= modulus << (i - m);
+            }
+        }
+        Some(U512([g1 as u64, (g1 >> 64) as u64, 0, 0, 0, 0, 0, 0]))
     }
 }
 
@@ -1274,7 +1364,7 @@ impl CurveCtx {
         }
     }
 
-    fn batch_to_internal_affine(&self, points: &[Option<ProjPt>]) -> Vec<Option<AffinePt>> {
+    pub fn batch_to_internal_affine(&self, points: &[Option<ProjPt>]) -> Vec<Option<AffinePt>> {
         let mut out = vec![None; points.len()];
         let z_one = self.one_z();
         let mut need = Vec::with_capacity(points.len());
@@ -2458,5 +2548,69 @@ mod tests {
         assert_eq!(&entries[16..24], fp1);
         assert_eq!(&entries[24..32], &((5u64 << 24) | 1u64).to_be_bytes());
         assert_eq!(parts[0], ((fp0[0] as u16) << 4) | ((fp0[1] as u16) >> 4));
+    }
+
+    #[test]
+    fn test_gf2m_narrow_matches_generic() {
+        // Narrow (degree <= 64) mul/sqr/inv must agree with the generic
+        // 16-limb path on random dense moduli, including degree 64 itself.
+        let mut seed = 0x9e3779b97f4a7c15u64;
+        let mut next = move || {
+            seed = seed.wrapping_add(0x9e3779b97f4a7c15);
+            let mut z = seed;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+            z ^ (z >> 31)
+        };
+        for bits in [2usize, 17, 61, 63, 64] {
+            let mut m = U512::ZERO;
+            m.0[0] = next() | 1;
+            m.0[1] = next();
+            // degree exactly `bits`, odd (as Gf2mCtx::new requires)
+            m.0[bits / 64] |= 1u64 << (bits % 64);
+            for i in 0..8 {
+                if i * 64 > bits {
+                    m.0[i] = 0;
+                } else if (i + 1) * 64 > bits + 1 {
+                    m.0[i] &= (1u64 << (bits + 1 - i * 64)) - 1;
+                }
+            }
+            m.0[0] |= 1;
+            let gf = Gf2mCtx::new(bits, m).unwrap();
+            // reference: generic schoolbook + reduce_1024 on raw buffers
+            let reference = |a: &U512, b: &U512| {
+                let mut prod = [0u64; 16];
+                for i in 0..gf.limbs {
+                    for j in 0..gf.limbs {
+                        let p = clmul64_portable(a.0[i], b.0[j]);
+                        prod[i + j] ^= p as u64;
+                        prod[i + j + 1] ^= (p >> 64) as u64;
+                    }
+                }
+                gf.reduce_1024(prod)
+            };
+            for _ in 0..2000 {
+                let mut a = U512([next(), next(), 0, 0, 0, 0, 0, 0]);
+                let mut b = U512([next(), next(), 0, 0, 0, 0, 0, 0]);
+                for i in 0..2 {
+                    if i * 64 >= bits {
+                        a.0[i] = 0;
+                        b.0[i] = 0;
+                    } else if (i + 1) * 64 > bits {
+                        a.0[i] &= (1u64 << (bits - i * 64)) - 1;
+                        b.0[i] &= (1u64 << (bits - i * 64)) - 1;
+                    }
+                }
+                assert_eq!(gf.mul(&a, &b), reference(&a, &b), "mul bits={bits}");
+                assert_eq!(gf.sqr(&a), reference(&a, &a), "sqr bits={bits}");
+                if !a.is_zero() {
+                    // the test modulus is not required to be irreducible, so
+                    // some elements share a factor with f and have no inverse
+                    if let Some(inv) = gf.inv(&a) {
+                        assert_eq!(gf.mul(&a, &inv), U512::ONE, "inv bits={bits}");
+                    }
+                }
+            }
+        }
     }
 }
