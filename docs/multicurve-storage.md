@@ -18,7 +18,11 @@ checks are arithmetic admission checks, not primality certificates.
 A namespace SHA-256 binds the exact instance digest, target Q, walk, distinguished-point (DP) predicate,
 coefficient derivation and record codec. UUID runs and 64-bit trail IDs remove the
 legacy 16-bit run allocation constraint. No record crosses namespaces, including
-records for the same curve using different walks. The generic affine walk uses
+records for the same curve using different walks. Because the walk's published
+description is part of that hash, correcting the description mints a different
+namespace: runs already registered keep the one they started on, so their stored
+points keep verifying against the trail starts that id derives, and only new
+registrations move (`codec.SUPERSEDED_WALKS`). The generic affine walk uses
 32 deterministic nonzero G multiples; start coefficients use full-width SHAKE256
 rejection sampling. Binary arithmetic uses the published polynomial basis.
 
@@ -79,10 +83,15 @@ unchanged; a collision of P with -P is the same stored point. A trail's `b` is
 its start's `b` or `n - b`, which `check_trail` accepts for walk 4 only. Because
 the group is halved, the ideal birthday model predicts sqrt(pi*n/4) steps;
 cycle handling adds work whose cost must be measured. A canonical walk
-can fall into short cycles; the engine detects 2-cycles and cycles that return to
-a periodic anchor and leaves them through a 33rd jump (the escape jump) at the
-cycle's smallest low 64-bit x word, so walks that share a cycle also share its
-exit. Cycle state is local to one engine call and does not enter any record.
+can fall into short cycles; the engine detects a fingerprint (the low 64 bits of
+x) repeating within 16 steps, and cycles that return to a periodic anchor. It
+walks once round the cycle, returns to its least fingerprint `f`, and leaves by
+adding `(a + f mod 256)*G` for the escape jump's coefficient `a`, taking table
+jump `(f >> 8) mod 32` on the step after. Lanes sharing a cycle share its exit,
+while different cycles take different displacements: a single fixed escape `D`
+pairs with itself under the negation map, `-(-(P + D) + D) = P`, which trapped
+production lanes in cycle pairs for 626 billion steps without a distinguished
+point. Cycle state is local to one engine call and does not enter any record.
 
 Walks 2 and 3 keep the `b` of their start, because jumps add only multiples of G.
 Walk 4 may negate it. Verification checks that each DP's `b` matches the

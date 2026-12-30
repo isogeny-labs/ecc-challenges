@@ -27,15 +27,16 @@ Keep this file in step with `track_cycles`, `choose_jump`, `canonicalize` and
 from __future__ import annotations
 
 from ecc_challenges.multicurve.codec import (
-    ANCHOR_LOG2, M64, WALK_V4, Record, partition_x,
+    ANCHOR_LOG2, CYCLE_WINDOW, ESCAPE_COUNT, M64, WALK_V4, Record, partition_x,
 )
 
 NORMAL, FINDMIN, SEEK = 0, 1, 2
 # fast131_host.h: the 32 table jumps are followed by ESCAPE_COUNT escapes.
 ESCAPE_BASE = 32
-ESCAPE_COUNT = 256
-# fast131.h: Lane::hist holds the last HISTORY fingerprints.
-HISTORY = 16
+# The two walk parameters come from the published descriptor rather than being
+# restated here, so an engine change that the descriptor does not carry fails
+# this oracle instead of going unnoticed, as the escape rewrite did.
+HISTORY = CYCLE_WINDOW  # fast131.h: Lane::hist holds the last HISTORY fingerprints
 U32 = 0xFFFFFFFF
 
 _ESCAPE_TABLES: dict[tuple, tuple] = {}
