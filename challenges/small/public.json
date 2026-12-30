@@ -1,0 +1,422 @@
+[
+  {
+    "G": [
+      "0xea38",
+      "0x144db"
+    ],
+    "Q": [
+      "0x11130",
+      "0x15949"
+    ],
+    "a": "0xec68",
+    "b": "0x170ca",
+    "bits": 17,
+    "coordinate_encoding": "affine-xy-be",
+    "equation": "y^2=x^3+a*x+b",
+    "field_kind": "prime",
+    "h": 1,
+    "id": "gen-pr17-df139c",
+    "instance_sha256": "e850fa6304f7173162091c0776b66f92745ceabfb4dada06ae240de2286b5e8f",
+    "modulus": "0x1f59b",
+    "n": "0x1f633"
+  },
+  {
+    "G": [
+      "0x420902",
+      "0x16f923"
+    ],
+    "Q": [
+      "0x2a416f",
+      "0x2ee32b"
+    ],
+    "a": "0x60b95f",
+    "b": "0x6a09f8",
+    "bits": 23,
+    "coordinate_encoding": "affine-xy-be",
+    "equation": "y^2=x^3+a*x+b",
+    "field_kind": "prime",
+    "h": 11,
+    "id": "gen-pr23-05e87b",
+    "instance_sha256": "9d8b2b310ad35b712fce67863e2f116aac5c05193e31c086e2713eee02fe2f8b",
+    "modulus": "0x780e53",
+    "n": "0xaea25"
+  },
+  {
+    "G": [
+      "0x25b9e148",
+      "0x120031b3"
+    ],
+    "Q": [
+      "0x5bdbae5e",
+      "0x4938bcff"
+    ],
+    "a": "0x26e1eb8b",
+    "b": "0x54bae7e2",
+    "bits": 31,
+    "coordinate_encoding": "affine-xy-be",
+    "equation": "y^2=x^3+a*x+b",
+    "field_kind": "prime",
+    "h": 16,
+    "id": "gen-pr31-51762c",
+    "instance_sha256": "d55043c70b1e8e721b08d8774a7b7904c217fff5b372239f2c7163ebcb7a573c",
+    "modulus": "0x69596ab3",
+    "n": "0x695a689"
+  },
+  {
+    "G": [
+      "0x1aac4d8deaa",
+      "0x394e08770f"
+    ],
+    "Q": [
+      "0x1ce8792c0a",
+      "0x1131ce915ee"
+    ],
+    "a": "0x19040a40c69",
+    "b": "0x2a673d55b8",
+    "bits": 41,
+    "coordinate_encoding": "affine-xy-be",
+    "equation": "y^2=x^3+a*x+b",
+    "field_kind": "prime",
+    "h": 12,
+    "id": "gen-pr41-21d78c",
+    "instance_sha256": "f9cb1c28ce573bf412d27ca153c24a22867711feab25d5b6e4d08d2a99ed46c8",
+    "modulus": "0x1e8bd75672f",
+    "n": "0x28ba74b6c3"
+  },
+  {
+    "G": [
+      "0xb9c272ab93781",
+      "0x11b45de46f7935"
+    ],
+    "Q": [
+      "0x5dd99b47e65a7",
+      "0x145dd5b2f1f521"
+    ],
+    "a": "0xd3ba5dd64d122",
+    "b": "0x156a9000345f48",
+    "bits": 53,
+    "coordinate_encoding": "affine-xy-be",
+    "equation": "y^2=x^3+a*x+b",
+    "field_kind": "prime",
+    "h": 10,
+    "id": "gen-pr53-652abb",
+    "instance_sha256": "06f3b88ba7166d4378840db152783525c8c0a967f36893c9f8ee84b7169f2c20",
+    "modulus": "0x15883f0e33d96f",
+    "n": "0x2273980817c27"
+  },
+  {
+    "G": [
+      "0xb4a7a4cb3273c52",
+      "0xd00696108705cff"
+    ],
+    "Q": [
+      "0xd032553745c7518",
+      "0xe46e1aa327db307"
+    ],
+    "a": "0x355b9accca71e9",
+    "b": "0x471acc019e859e5",
+    "bits": 61,
+    "coordinate_encoding": "affine-xy-be",
+    "equation": "y^2=x^3+a*x+b",
+    "field_kind": "prime",
+    "h": 1,
+    "id": "gen-pr61-449443",
+    "instance_sha256": "d70b7adcbafd071b7de905686af889a10d564802f33266025b45594673dc32c0",
+    "modulus": "0x1012c01c82e283c1",
+    "n": "0x1012c01c8b1876f3"
+  },
+  {
+    "G": [
+      "0x1e40",
+      "0xc35b"
+    ],
+    "Q": [
+      "0x8583",
+      "0xfec2"
+    ],
+    "a": "0xb6",
+    "b": "0x206d",
+    "bits": 17,
+    "coordinate_encoding": "affine-xy-be",
+    "equation": "y^2+x*y=x^3+a*x^2+b",
+    "field_kind": "binary",
+    "h": 24,
+    "id": "gen-bi17-b5d873",
+    "instance_sha256": "45f70d992828407891ad459f9d0d9500a0917bbceea0d0c1efdb5fd46e365ac5",
+    "modulus": "0x2c2a7",
+    "n": "0x1543"
+  },
+  {
+    "G": [
+      "0x617ad6",
+      "0x7cc19e"
+    ],
+    "Q": [
+      "0x3b5b6c",
+      "0x4925c0"
+    ],
+    "a": "0x5053cb",
+    "b": "0x173ada",
+    "bits": 23,
+    "coordinate_encoding": "affine-xy-be",
+    "equation": "y^2+x*y=x^3+a*x^2+b",
+    "field_kind": "binary",
+    "h": 10,
+    "id": "gen-bi23-e52776",
+    "instance_sha256": "baf2e59917107e85c630da688be4f2c3c9c98b1d9056eafbac6b1c3829ed65a6",
+    "modulus": "0xb6f10b",
+    "n": "0xcccc5"
+  },
+  {
+    "G": [
+      "0x101c85b3",
+      "0x184db569"
+    ],
+    "Q": [
+      "0x17121fac",
+      "0x19202dfa"
+    ],
+    "a": "0x348402e5",
+    "b": "0x50c67bab",
+    "bits": 31,
+    "coordinate_encoding": "affine-xy-be",
+    "equation": "y^2+x*y=x^3+a*x^2+b",
+    "field_kind": "binary",
+    "h": 4,
+    "id": "gen-bi31-7d8a93",
+    "instance_sha256": "7e8dd006cf55e3878f89e793a836d0fee7b54f390c8b57005b816f3febc3093b",
+    "modulus": "0xca1f8793",
+    "n": "0x1fffc4ed"
+  },
+  {
+    "G": [
+      "0x9890ce9abc",
+      "0x9a383f0dd7"
+    ],
+    "Q": [
+      "0xbeed29a61f",
+      "0x80299ffa3a"
+    ],
+    "a": "0x17677fb4a1c",
+    "b": "0x8421e1e52b",
+    "bits": 41,
+    "coordinate_encoding": "affine-xy-be",
+    "equation": "y^2+x*y=x^3+a*x^2+b",
+    "field_kind": "binary",
+    "h": 8,
+    "id": "gen-bi41-59d2f2",
+    "instance_sha256": "90b149b9d83838086a99071c7601c4dd408cbe7aa0b02c46354f5367c8303c39",
+    "modulus": "0x328b259f1c3",
+    "n": "0x3ffffae8c5"
+  },
+  {
+    "G": [
+      "0x3f2cd36e71a6d",
+      "0x1dec37f8feb570"
+    ],
+    "Q": [
+      "0x1bb24cde8b1ad6",
+      "0x10fb2381471fd8"
+    ],
+    "a": "0x33f0b75131f0d",
+    "b": "0x7c98fef2c141f",
+    "bits": 53,
+    "coordinate_encoding": "affine-xy-be",
+    "equation": "y^2+x*y=x^3+a*x^2+b",
+    "field_kind": "binary",
+    "h": 2,
+    "id": "gen-bi53-6a81eb",
+    "instance_sha256": "a653690d26720ed97c4340019d1747179b061aa4b7408adff4aa2a6d72ddadec",
+    "modulus": "0x2f4a699917f899",
+    "n": "0x10000001536f99"
+  },
+  {
+    "G": [
+      "0x9d0d18befccb16d",
+      "0x1d4fe1338bccc83a"
+    ],
+    "Q": [
+      "0x1975107910c264c4",
+      "0x1851c8b0f20131dc"
+    ],
+    "a": "0x664e5d67db73e",
+    "b": "0x1c5a6a7059038e69",
+    "bits": 61,
+    "coordinate_encoding": "affine-xy-be",
+    "equation": "y^2+x*y=x^3+a*x^2+b",
+    "field_kind": "binary",
+    "h": 4,
+    "id": "gen-bi61-267c01",
+    "instance_sha256": "4f45010308d59b7c2bdadb40d62f1c6e0018f67e96df9b52fcba26e41588c731",
+    "modulus": "0x23ac884eba92062d",
+    "n": "0x80000000277e6bd"
+  },
+  {
+    "G": [
+      "0x19026",
+      "0x8d30"
+    ],
+    "Q": [
+      "0x8365",
+      "0x1e01c"
+    ],
+    "a": "0x1",
+    "b": "0x1",
+    "bits": 17,
+    "coordinate_encoding": "affine-xy-be",
+    "equation": "y^2+x*y=x^3+a*x^2+b",
+    "field_kind": "binary",
+    "h": 2,
+    "id": "gen-ko17-5171fa",
+    "instance_sha256": "5992a0eddc8e5a1485620ff065da745e17293b092f581a9a81dcad9129d9863b",
+    "modulus": "0x3041d",
+    "n": "0x10033"
+  },
+  {
+    "G": [
+      "0x785a85",
+      "0x53dff5"
+    ],
+    "Q": [
+      "0x7af1b0",
+      "0x556ed1"
+    ],
+    "a": "0x1",
+    "b": "0x1",
+    "bits": 23,
+    "coordinate_encoding": "affine-xy-be",
+    "equation": "y^2+x*y=x^3+a*x^2+b",
+    "field_kind": "binary",
+    "h": 2,
+    "id": "gen-ko23-2c041a",
+    "instance_sha256": "318c41f51a896c9ed4f391f4d0a7db9fdb44846dce4b6c9f95f66cef80777f4b",
+    "modulus": "0x9bff09",
+    "n": "0x400a27"
+  },
+  {
+    "G": [
+      "0x1394f53a3cd",
+      "0x837c9b1270"
+    ],
+    "Q": [
+      "0x80e62685f9",
+      "0x748d3a9d77"
+    ],
+    "a": "0x0",
+    "b": "0x1",
+    "bits": 41,
+    "coordinate_encoding": "affine-xy-be",
+    "equation": "y^2+x*y=x^3+a*x^2+b",
+    "field_kind": "binary",
+    "h": 4,
+    "id": "gen-ko41-79f065",
+    "instance_sha256": "8f9df69fbe618faae93effd4126fc96cc14afeef8710bf32738a70fee243eed3",
+    "modulus": "0x277fb2e17ef",
+    "n": "0x800008ce1f"
+  },
+  {
+    "G": [
+      "0x426de",
+      "0x3eee6"
+    ],
+    "Q": [
+      "0x4924b",
+      "0x21f1b"
+    ],
+    "a": "0x0",
+    "b": "0x1",
+    "bits": 19,
+    "coordinate_encoding": "affine-xy-be",
+    "equation": "y^2+x*y=x^3+a*x^2+b",
+    "field_kind": "binary",
+    "h": 4,
+    "id": "gen-ko19-6c7098",
+    "instance_sha256": "7620876a4038c8983ed6c044e538ad10097f6e10415f773a3ec97f55a6c06676",
+    "modulus": "0xfe27f",
+    "n": "0x1ff39"
+  },
+  {
+    "G": [
+      "0x3c1a3bb5914a4fbeceac",
+      "0x20ba73283f28625b75cb3"
+    ],
+    "Q": [
+      "0x7e71987da2b16ff035313",
+      "0x75583f29b26ee820f2177"
+    ],
+    "a": "0x0",
+    "b": "0x1",
+    "bits": 83,
+    "coordinate_encoding": "affine-xy-be",
+    "equation": "y^2+x*y=x^3+a*x^2+b",
+    "field_kind": "binary",
+    "h": 4,
+    "id": "gen-ko83-a8098f",
+    "instance_sha256": "b7254c9737c1955ee05da0e6371f3e2cb3b7bd3c1df474ecadd3c46238b1a32b",
+    "modulus": "0xf409c0a2c44be8b8435ad",
+    "n": "0x200000000016610085479"
+  },
+  {
+    "G": [
+      "0x1b4a5ccf975519573835a4227",
+      "0xd9efc388642b31f26d066c30"
+    ],
+    "Q": [
+      "0x4e26a933de68c9910b706518",
+      "0x1478727b46af88cc97429c92"
+    ],
+    "a": "0x0",
+    "b": "0x1",
+    "bits": 97,
+    "coordinate_encoding": "affine-xy-be",
+    "equation": "y^2+x*y=x^3+a*x^2+b",
+    "field_kind": "binary",
+    "h": 4,
+    "id": "gen-ko97-b1a77b",
+    "instance_sha256": "df016cb485b6d014ae537f56668c562944b7aa16471c691d94fdf4f3d080461c",
+    "modulus": "0x31ba84b61ea10735183963ca9",
+    "n": "0x7fffffffffffa9fed6609af7"
+  },
+  {
+    "G": [
+      "0x6f7d3a66622b96d52b11",
+      "0x31ab3815a9996c641cd"
+    ],
+    "Q": [
+      "0x62cb3f08513c98ed5e8a",
+      "0x62ad0a2ad30e3c5acfbe"
+    ],
+    "a": "0x75ec33155887aaf0e16e",
+    "b": "0x4de553a0add3ddaceed9",
+    "bits": 79,
+    "coordinate_encoding": "affine-xy-be",
+    "equation": "y^2=x^3+a*x+b",
+    "field_kind": "prime",
+    "h": 3,
+    "id": "gen-pr79-df1d59",
+    "instance_sha256": "be4925e2836ee986bb2e70f5809677f882a05fd3ceff2efce5e645c695928a65",
+    "modulus": "0x79ed0cd541ea00a74529",
+    "n": "0x28a4599c6b05c454a5b5"
+  },
+  {
+    "G": [
+      "0x53c32f8285b2d1a352df",
+      "0x6bfb919d7bc9f8bda74f"
+    ],
+    "Q": [
+      "0x3f7aa3217b1ecf9ea69a",
+      "0x728b1bd1adbf7a181b1a"
+    ],
+    "a": "0x57d8b28e88e299b65d6b",
+    "b": "0x3968460b6fb1d957cedb",
+    "bits": 79,
+    "coordinate_encoding": "affine-xy-be",
+    "equation": "y^2+x*y=x^3+a*x^2+b",
+    "field_kind": "binary",
+    "h": 4,
+    "id": "gen-bi79-d9b150",
+    "instance_sha256": "0573e4110d520658d2777065ab84d412de454215676de692401a6882450d93cb",
+    "modulus": "0xfb07f61c87fc33cf3ab1",
+    "n": "0x1ffffffffffcafc76aaf"
+  }
+]
