@@ -14,6 +14,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -434,6 +435,155 @@ void sha256_self_test() {
     require(!digest_distinguished(digest, 40), "SHA-256 40-bit tail");
 }
 
+// ---------------------------------------------------------------------------
+// Known-answer ECDLP solve: build a small job in memory, run the shipped walk
+// against a distinguished-point table until a collision, and require the
+// recovered scalar to equal the planted one. Instances below were produced by
+// rust/ecc_accel challenge_gen (gen-pr27-5ffc2a, gen-bi27-ee52ce); both pass
+// the repository's Python Instance.validate().
+// ---------------------------------------------------------------------------
+
+inline UInt384 small64(std::uint64_t n) {
+    UInt384 r{};
+    r.w[0] = std::uint32_t(n);
+    r.w[1] = std::uint32_t(n >> 32);
+    return r;
+}
+
+struct KatInstance {
+    bool binary;
+    std::uint32_t bits;
+    std::uint64_t modulus, a, b, n, gx, gy, qx, qy, d;
+};
+
+const KatInstance KAT_PRIME{false, 27, 0x5fcc449ULL, 0x3ac80dbULL, 0x1e01277ULL,
+                            0xdaf759ULL, 0x5b9ea98ULL, 0x3074cdbULL,
+                            0x42cccb0ULL, 0x17ff326ULL, 0x8614c6ULL};
+const KatInstance KAT_BINARY{true, 27, 0xcee2d25ULL, 0x30ac26cULL, 0x5463b0bULL,
+                             0x200079dULL, 0x49aa1f8ULL, 0x6b85ad9ULL,
+                             0x3abb676ULL, 0x7637db5ULL, 0x1032527ULL};
+
+Point kat_mul(const Job& job, const Point& p, const UInt384& k) {
+    Point r = identity();
+    for (int i = bit_length(k) - 1; i >= 0; --i) {
+        Point t{};
+        require(point_add(r, r, job, t), "kat doubling");
+        r = t;
+        if (bit(k, i)) {
+            require(point_add(r, p, job, t), "kat addition");
+            r = t;
+        }
+    }
+    return r;
+}
+
+void kat_solve(const KatInstance& kat, bool negation) {
+    Job job{};
+    job.kind = kat.binary ? 1 : 0;
+    job.field_bits = kat.bits;
+    job.dp_bits = 6;
+    {
+        unsigned bits = 0;
+        for (std::uint64_t v = kat.n; v; v >>= 1) ++bits;
+        job.scalar_bits = bits;
+    }
+    job.lanes = 32;
+    job.steps_per_round = 256;
+    job.table_size = 32;
+    job.reserved = negation ? 1 : 0;
+    job.modulus = small64(kat.modulus);
+    job.a = small64(kat.a);
+    job.b = small64(kat.b);
+    job.n = small64(kat.n);
+    job.gx = small64(kat.gx); job.gy = small64(kat.gy);
+    job.qx = small64(kat.qx); job.qy = small64(kat.qy);
+    const Point G{job.gx, job.gy, 0}, Q{job.qx, job.qy, 0};
+    require(on_curve(G, job) && on_curve(Q, job), "kat base points on curve");
+    // Jumps: jump_i = c_i*G with da = c_i, db = 0, c_i = 32i + 17 (all finite,
+    // since 32*31 + 17 = 1009 << n). This mirrors how packed jobs carry
+    // nonzero G multiples with known coefficients.
+    for (unsigned i = 0; i < 32; ++i) {
+        const UInt384 c = small(32 * i + 17);
+        const Point jp = kat_mul(job, G, c);
+        require(!jp.infinity, "kat jump finite");
+        job.jumps[i].x = jp.x; job.jumps[i].y = jp.y;
+        job.jumps[i].da = c; job.jumps[i].db = UInt384{};
+    }
+    // Sanity: Q == d*G as planted.
+    require(point_equal(kat_mul(job, G, small64(kat.d)), Q), "kat planted d");
+
+    struct Entry { UInt384 a, b; };
+    std::unordered_map<std::string, Entry> table;
+    std::vector<State> lanes(job.lanes);
+    std::uint64_t seed = 0x9e3779b97f4a7c15ULL;
+    auto next_rand = [&]() {
+        std::uint64_t z = (seed += 0x9e3779b97f4a7c15ULL);
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+        return z ^ (z >> 31);
+    };
+    auto fresh = [&](std::uint64_t trail) {
+        State s{};
+        for (;;) {
+            UInt384 a{}, b{};
+            a.w[0] = std::uint32_t(next_rand() % kat.n);
+            b.w[0] = std::uint32_t(next_rand() % kat.n);
+            if (is_zero(b)) continue;
+            Point r = kat_mul(job, G, a);
+            Point t = kat_mul(job, Q, b);
+            Point sum{};
+            require(point_add(r, t, job, sum), "kat trail start");
+            if (sum.infinity) continue;
+            if (negation && compare(sum.y, negated_y(sum.x, sum.y, job)) > 0) {
+                sum.y = negated_y(sum.x, sum.y, job);
+                a = negate_scalar(a, job);
+                b = negate_scalar(b, job);
+            }
+            s.x = sum.x; s.y = sum.y; s.infinity = 0; s.active = 1;
+            s.a = a; s.b = b; s.trail_id = trail; s.steps = 0;
+            return s;
+        }
+    };
+    std::uint64_t trail = 0;
+    for (auto& s : lanes) s = fresh(trail++);
+    const std::uint64_t cap = 32ULL << job.dp_bits;
+    UInt384 recovered{};
+    bool solved = false;
+    for (std::uint64_t rounds = 0; rounds < 4096 && !solved; ++rounds) {
+        for (auto& s : lanes) {
+            if (!s.active) continue;
+            require(walk_lane_any(job, s, job.steps_per_round) == 0, "kat walk");
+        }
+        for (auto& s : lanes) {
+            if (s.active) {
+                if (s.steps >= cap) s = fresh(trail++);
+                continue;
+            }
+            if (s.infinity) { s = fresh(trail++); continue; }
+            std::string key(reinterpret_cast<const char*>(&s.x), sizeof(UInt384));
+            key.append(reinterpret_cast<const char*>(&s.y), sizeof(UInt384));
+            auto found = table.find(key);
+            if (found == table.end()) {
+                table.emplace(key, Entry{s.a, s.b});
+            } else if (!equal(found->second.a, s.a) || !equal(found->second.b, s.b)) {
+                const UInt384 denom = subtract_mod(s.b, found->second.b, job.n);
+                if (!is_zero(denom)) {
+                    UInt384 inv{};
+                    if (inverse_mod(denom, job.n, inv)) {
+                        recovered = multiply_mod(
+                            subtract_mod(found->second.a, s.a, job.n), inv, job.n);
+                        solved = true;
+                    }
+                }
+            }
+            if (solved) break;
+            s = fresh(trail++);
+        }
+    }
+    require(solved, "kat walk found no collision");
+    require(equal(recovered, small64(kat.d)), "kat recovered scalar mismatch");
+}
+
 void self_test() {
     sha256_self_test();
     const UInt384 prime = small(101);
@@ -562,8 +712,12 @@ void self_test() {
                         "exactly one representative per negation class");
             }
     }
+    kat_solve(KAT_PRIME, false);
+    kat_solve(KAT_BINARY, false);
+    kat_solve(KAT_BINARY, true);
     std::cout << "{\"self_test\":\"passed\",\"wide_modulus_bits\":127,"
-                 "\"prime_control_order\":19,\"binary_field_bits\":4}\n";
+                 "\"prime_control_order\":19,\"binary_field_bits\":4,"
+                 "\"kat_solves\":3}\n";
 }
 
 unsigned cpu_threads() {
