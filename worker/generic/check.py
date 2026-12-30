@@ -164,6 +164,10 @@ def check_v4_escape(engines, args):
     (-( -(P + D) + D ) = P), so escapes trap lanes in closed cycle pairs
     forever: the DP rate collapses and most lanes end in period-2 state
     cycles. These checks fail on such an engine.
+
+    Returns its rows for the caller to report. It must not print: `--check`
+    writes one JSON object on stdout, and a second one makes the whole of it
+    unparseable to anything that reads it (see test_worker_check.py).
     """
     summary = []
     for c in all_instances():
@@ -215,7 +219,7 @@ def check_v4_escape(engines, args):
             assert period2 <= 64, (c.id, backend, "v4 lanes trapped", period2)
             summary.append({"campaign": c.id, "backend": backend,
                             "period2_at_65536": period2})
-    print(json.dumps({"v4_escape_checks": summary}))
+    return summary
 
 
 def main(argv=None):
@@ -318,7 +322,8 @@ def main(argv=None):
         # Preserve completed campaign receipts if a later campaign fails.
         (args.out / "receipt.json").write_text(
             json.dumps(receipt, indent=2)+"\n")
-    check_v4_escape(engines, args)
+    v4_escape_checks = check_v4_escape(engines, args)
+    # One JSON object, on stdout, and nothing else: callers parse all of it.
     print(json.dumps({
         "campaigns_checked": len(instances),
         "cases": len(report),
@@ -326,6 +331,7 @@ def main(argv=None):
         "backends_checked": [backend for backend, _ in engines],
         "cuda_checked": args.cuda is not None,
         "metal_checked": args.metal is not None,
+        "v4_escape_checks": v4_escape_checks,
         "receipt": str(args.out / "receipt.json"),
     }))
 

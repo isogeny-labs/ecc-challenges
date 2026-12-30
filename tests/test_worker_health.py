@@ -143,12 +143,21 @@ def test_issued_key_page_refreshes_selected_dashboard(database, aws_resources, s
         client.cookies.set("ecc_session", session_cookie(12, settings))
         issued = client.post("/keys", data={"csrf": "test-csrf", "label": "launch worker",
                                            "campaign": "eccp-131"})
-        assert issued.status_code == 200 and "Copy your new key now" in issued.text
+        assert issued.status_code == 200
+        # The panel names the scope of the key it just made and carries the
+        # secret in the copy-ready commands (#106 gave the heading its scope;
+        # this test kept asserting the heading that commit replaced, so it had
+        # been failing since, unseen without a database).
+        assert "Copy your new worker key now" in issued.text
+        secret = re.search(r'<div class="code secret">([^<]+)</div>', issued.text).group(1)
+        assert f"ECC_API_KEY={secret} sh" in issued.text
         target = unescape(re.search(r'data-live-url="([^"]+)"', issued.text).group(1))
         refreshed = client.get(target)
         assert refreshed.status_code == 200
         assert 'value="eccp-131" selected' in refreshed.text
-        assert "Copy your new key now" not in refreshed.text
+        # Shown once: neither the panel nor the secret survives the refresh.
+        assert "Copy your new worker key now" not in refreshed.text
+        assert secret not in refreshed.text
         assert len(service.account_keys(12)) == 1
 
 
