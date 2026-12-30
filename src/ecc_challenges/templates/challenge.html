@@ -35,7 +35,7 @@
 </dl>
 
 {% if is_open and status and status.expected_operations_log2 is not none and challenge.estimated_operations_log2 and (status.expected_operations_log2 - challenge.estimated_operations_log2)|abs > 0.1 %}
-<p class="table-note">This project's walk for {{ challenge_name }} expects {{ status.expected_operations_log2|pow2(2) }} operations rather than Certicom's {{ challenge.estimated_operations_log2|pow2(2) }}, because it does not yet fold in the {% if challenge.id.startswith("ecc2k") %}negation and Frobenius maps{% else %}negation map{% endif %}. <a href="/pollard-rho#automorphisms">Why that matters</a>.</p>
+<p class="table-note">This project's walk for {{ challenge_name }} expects {{ status.expected_operations_log2|pow2(2) }} operations rather than Certicom's {{ challenge.estimated_operations_log2|pow2(2) }}, because it does not yet fold in the {% if challenge.id.startswith("ecc2k") %}negation and Frobenius maps{% else %}negation map{% endif %}. <a href="/algorithms#automorphisms">Why that matters</a>.</p>
 {% endif %}
 {% endif %}
 {% if not status %}<div class="panel alert gap-top"><p>Live status is unavailable right now. The published challenge parameters remain available below.</p></div>{% endif %}

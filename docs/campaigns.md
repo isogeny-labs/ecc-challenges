@@ -56,7 +56,7 @@ sigma walk. The snapshot adds `total_estimated_work_log2` and
 random-looking walks and lag the steps still inside unfinished trails. Turning
 them into verified figures needs a frozen work counter with independently
 checked checkpoints. A Pollard rho search has no deterministic fraction
-complete; `/pollard-rho` explains the model on the site.
+complete; `/algorithms` explains the model on the site.
 
 ## Contribution compatibility
 

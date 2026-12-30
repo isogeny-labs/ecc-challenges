@@ -1,0 +1,856 @@
+{% extends "base.html" %}
+{% import "_names.html" as names %}
+{% block title %}ECDLP algorithms · ECC Challenges{% endblock %}
+{% block description %}Every known way to attack the elliptic curve discrete logarithm problem — generic search, index calculus, Weil descent, pairing transfers, the December 2026 subexponential preprints and Shor's algorithm — and a parameter audit of why a square-root search is still the best attack on all 24 Certicom challenges.{% endblock %}
+{% block page_styles %}
+    /* A reference page: wide tables and figures, prose still set to a readable measure. */
+    main.wrap{width:min(1120px,100% - 64px)}
+    .prose{max-width:none}
+    .prose p,.prose ul,.prose .callout,.prose .claim-note,.prose .formula,.prose h3{max-width:46em}
+    .prose .diagram svg{max-width:880px;margin-inline:auto}
+    .prose .diagram svg.narrow{max-width:440px}
+
+    /* cost landscape chart */
+    .chart{min-width:600px}
+    .chart text{font:12px var(--sans);fill:var(--muted)}
+    .chart .grid{stroke:var(--line);stroke-width:1;fill:none}
+    .chart .faint-grid{stroke-dasharray:2 5}
+    .chart .tick{font-size:11px;fill:var(--faint)}
+    .chart .exp{font-size:8.5px}
+    .chart .axis{font-size:11.5px;fill:var(--faint);letter-spacing:.02em}
+    .chart .curve{fill:none;stroke-width:2.4;stroke-linejoin:round;stroke-linecap:round}
+    .chart .generic{stroke:var(--accent);stroke-width:3.2}
+    .chart .exhaustive{stroke:var(--faint);stroke-width:1.6;stroke-dasharray:1 4}
+    .chart .claim{stroke-width:2;stroke-dasharray:7 5}
+    .chart .zhang{stroke:var(--gold)}
+    .chart .kiltz{stroke:var(--teal)}
+    .chart .bochum{stroke:var(--sage)}
+    .chart .mark{stroke:var(--accent);stroke-width:1.7}
+    .chart .mark.solved{fill:var(--accent)}
+    .chart .mark.open{fill:var(--bg)}
+    .chart .flagship{fill:none;stroke:var(--ink);stroke-width:2.2}
+    .chart .label{font:600 12px var(--sans);fill:var(--ink)}
+    .chart .label.small{font:400 11px var(--sans);fill:var(--faint)}
+    .chart .mono{font:600 12px var(--mono);fill:var(--ink)}
+    .chart .legend-box{fill:var(--bg);stroke:var(--line);stroke-width:1}
+    .chart .legend-text{font-size:11.5px;fill:var(--muted)}
+    .chart .note-in{font-size:11px;fill:var(--faint);font-style:italic}
+    .chart .leader{stroke:var(--ink);stroke-width:1.2}
+
+    /* flow and pipeline diagrams */
+    .flow .box{fill:var(--bg);stroke:var(--line);stroke-width:1.4}
+    .flow .box.ask{fill:var(--sunk)}
+    .flow .box.escape{fill:var(--warn-soft);stroke:var(--warn)}
+    .flow .box.land{fill:var(--accent-soft);stroke:var(--accent);stroke-width:2}
+    .flow .flow-line{stroke:var(--faint);stroke-width:1.6;fill:none}
+    .flow .arrowhead{fill:var(--faint)}
+    .flow text{font:12.5px var(--sans);fill:var(--ink)}
+    .flow .sub{font-size:11.5px;fill:var(--muted)}
+    .flow .edge{font:600 10.5px var(--sans);fill:var(--faint);letter-spacing:.06em}
+    .flow .head{font:600 12.5px var(--sans)}
+    .flow .warn{fill:var(--warn)}
+    .flow .land-text{fill:var(--accent)}
+
+    .pipe .stage{fill:var(--surface);stroke:var(--line);stroke-width:1.4}
+    .pipe .stage.hot{stroke:var(--accent);stroke-width:2}
+    .pipe text{font:12px var(--sans);fill:var(--ink)}
+    .pipe .n{font:600 10.5px var(--mono);fill:var(--accent)}
+    .pipe .sub{font-size:11.5px;fill:var(--muted)}
+    .pipe .cost{font:11.5px var(--mono);fill:var(--faint)}
+    .pipe .flow-line{stroke:var(--faint);stroke-width:1.6;fill:none}
+    .pipe .arrowhead{fill:var(--faint)}
+    .pipe .tension{stroke:var(--accent);stroke-width:1.4;fill:none}
+    .pipe .tension-text{font:italic 11.5px var(--sans);fill:var(--accent)}
+
+    /* algorithm ledger */
+    .ledger td:first-child{white-space:normal;min-width:16ch}
+    .ledger .why{white-space:normal;font-size:.86rem;color:var(--muted);max-width:34ch}
+    .ledger :is(th,td){padding-inline:9px}
+    .ledger .cost{font:600 .9rem var(--mono)}
+    .ledger .mem{display:block;font:.8rem var(--mono);color:var(--faint);margin-top:3px;letter-spacing:0;font-weight:400}
+    .ledger th .mem{font-family:var(--sans);font-size:.74rem}
+    .ledger .algo{font:650 .95rem/1.3 var(--sans);color:var(--ink)}
+    .ledger .algo small{display:block;font:400 .78rem var(--sans);color:var(--faint);margin-top:2px}
+    .ledger tr.structure{--tone:var(--sage)}
+    .ledger tr.transfer{--tone:var(--gold)}
+    .ledger tr.claimed{--tone:var(--orange)}
+    .ledger tr.quantum{--tone:var(--coral)}
+    .ledger th[scope=rowgroup]{padding:20px 0 6px;background:none;font:600 .92rem var(--sans);
+      color:var(--ink);letter-spacing:0;white-space:normal}
+    .ledger th[scope=rowgroup] small{margin-left:8px;color:var(--muted);font-weight:400}
+
+    /* audit table */
+    .audit .ok{color:var(--ok);font-weight:600}
+    .audit td.num{font-variant-numeric:tabular-nums}
+    .audit .best{font:600 .88rem var(--sans);color:var(--ink);white-space:nowrap}
+    .audit .identity{position:relative;padding-left:30px}
+    .audit .identity svg{position:absolute;width:16px;height:16px;top:11px;left:5px;fill:none;
+      stroke:var(--tone);stroke-width:1.8;stroke-linecap:round}
+    .audit thead th:first-child{padding-left:30px}
+    /* Narrow screens see the verdict, wide screens see the four checks behind it,
+       so no table on this page hides a column behind a sideways scroll. */
+    .audit .col-s{display:none}
+    @media (max-width:1030px){
+      .audit .col-l{display:none}
+      .audit .col-s{display:table-cell}
+      .ledger .why{max-width:30ch}
+    }
+    @media (max-width:740px){
+      .audit .identity{padding-left:0}
+      .audit .identity svg{position:static;width:13px;height:13px;vertical-align:-2px;margin-right:3px}
+      /* Two columns, so a challenge is a card of three lines rather than nine. */
+      .audit tbody tr:has(td){grid-template-columns:repeat(2,minmax(0,1fr))}
+      .audit .identity,.audit .best{grid-column:1 / -1}
+      .audit td.num{text-align:left}
+    }
+
+    .claim-note{border-left:3px solid var(--warn);background:var(--warn-soft);padding:14px 18px;
+      border-radius:0 8px 8px 0;margin:1.5em 0}
+    .claim-note>:last-child{margin-bottom:0}
+    .claim-note strong{color:var(--warn)}
+
+    @media (max-width:860px){
+      .ledger td:first-child{min-width:12ch}
+      .ledger .why{max-width:28ch}
+      /* base.html keeps .odds on one line; on a phone that would hide a column. */
+      .prose table.odds :is(th,td){white-space:normal}
+      .prose table.odds{font-size:.86rem}
+    }
+    @media (max-width:430px){
+      .prose table.odds{font-size:.76rem}
+      .prose table.odds :is(th,td){padding:7px 5px;overflow-wrap:anywhere}
+      .prose table.odds sup{font-size:.58em}
+    }
+{% endblock %}
+{% block content %}
+{% set k130_row = snapshot.campaigns|selectattr("id", "equalto", "ecc2k-130")|first if snapshot else none %}
+{% set flagship = (k130_row.including_historical or k130_row) if k130_row else none %}
+{% set open_challenges = challenges|rejectattr("solved_in_2009")|list %}
+{% set tones = {131: 'teal', 163: 'sage', 191: 'gold', 239: 'orange', 359: 'coral'} %}
+<header class="doc-head">
+  <h1>Algorithms for the elliptic curve <em>discrete logarithm</em></h1>
+  <p class="lead">Every published way to recover <var>d</var> from <var>Q</var> = <var>d</var><var>G</var> faster than trying every <var>d</var>: what each one needs from the curve, what it costs, and a parameter audit showing why a square-root search is still the best known attack on all {{ challenges|length }} Certicom challenges.</p>
+</header>
+
+<div class="page-shortcuts">
+  <a href="#landscape">The landscape</a>
+  <a href="#selection">Choosing an attack</a>
+  <a href="#index-calculus">Index calculus</a>
+  <a href="#transfers">Transfers</a>
+  <a href="#subexponential">December 2026 claims</a>
+  <a href="#quantum">Quantum</a>
+  <a href="#frontier">Frontier audit</a>
+  <a href="#kernels">Inside the kernels</a>
+</div>
+
+<div class="doc">
+  <nav class="toc" aria-label="On this page">
+    <p class="toc-title">On this page</p>
+    <ol>
+      <li><a href="#problem">The problem</a></li>
+      <li><a href="#landscape">The landscape</a></li>
+      <li><a href="#selection">Choosing an attack</a></li>
+      <li><a href="#generic">Generic search</a></li>
+      <li><a href="#rho">Pollard rho</a></li>
+      <li><a href="#parallel">Many walks at once</a></li>
+      <li><a href="#automorphisms">Fewer points to search</a></li>
+      <li><a href="#index-calculus">Index calculus</a></li>
+      <li><a href="#transfers">Transfer attacks</a></li>
+      <li><a href="#subexponential">The December 2026 claims</a></li>
+      <li><a href="#quantum">Quantum attacks</a></li>
+      <li><a href="#frontier">The Certicom frontier</a></li>
+      <li><a href="#walk">The ECC2K-130 walk</a></li>
+      <li><a href="#estimate">Estimating work done</a></li>
+      <li><a href="#kernels">Inside the kernels</a></li>
+      <li><a href="#checks">Checking the work</a></li>
+      <li><a href="#reading">Further reading</a></li>
+    </ol>
+  </nav>
+
+  <div class="prose">
+    <section id="problem">
+      <h2>The problem</h2>
+      <p>Each challenge fixes an elliptic curve over a finite field, a base point <var>G</var> of prime order <var>n</var>, and a target point <var>Q</var> in the group <var>G</var> generates. The answer is the integer <var>d</var> with <var>Q</var> = <var>d</var><var>G</var>. Computing <var>d</var><var>G</var> from <var>d</var> takes a few hundred point operations. Going back from <var>Q</var> to <var>d</var> is the elliptic curve discrete logarithm problem.</p>
+      <p>Algorithms for it split cleanly in two, and the split organises this page.</p>
+      <ul class="plain">
+        <li><strong>Generic algorithms</strong> use only the group: add two points, compare two points. Nothing about the curve or the field enters. Shoup proved in 1997 that any such algorithm needs Ω(√<var>p</var>) group operations, where <var>p</var> is the largest prime dividing the group order. Baby-step giant-step and Pollard rho both meet that bound, so on the generic side the question is settled up to constants.</li>
+        <li><strong>Everything faster</strong> must therefore use structure: the field the curve is defined over, a subfield of it, an automorphism, a pairing into another group, a map to the Jacobian of another curve. Each attack below is really a statement about what structure it needs, and a curve is safe against it exactly when that structure is absent.</li>
+      </ul>
+      <p>The best generic search needs about √<var>n</var> operations, which is why sizes are quoted in bits: a curve with a 130-bit group order costs roughly 2<sup>65</sup> steps before any of the savings below, and every extra 2 bits doubles the work.</p>
+    </section>
+
+    <section id="landscape">
+      <h2>The landscape</h2>
+      <p>The figure plots the cost of each family against the bit size of the prime subgroup order, together with Certicom's own published operation estimate for each of the {{ challenges|length }} challenges. The estimates lie on the square-root line, because a square-root search is what the published figures assume and what every challenge solved so far has used.</p>
+      <figure class="diagram" tabindex="0">
+        <svg class="wide chart" viewBox="0 0 680 408" role="img" aria-label="Cost of solving a discrete logarithm against group size. The 24 Certicom challenges lie on the square-root line. The December 2026 subexponential bounds, drawn with their hidden constants dropped, stay above it over the whole plotted range.">
+        <line class="grid" x1="52" y1="344.0" x2="664" y2="344.0"/>
+        <text class="tick" x="44" y="348.0" text-anchor="end">2<tspan class="exp" dy="-5">0</tspan></text>
+        <line class="grid" x1="52" y1="304.8" x2="664" y2="304.8"/>
+        <text class="tick" x="44" y="308.8" text-anchor="end">2<tspan class="exp" dy="-5">25</tspan></text>
+        <line class="grid" x1="52" y1="265.5" x2="664" y2="265.5"/>
+        <text class="tick" x="44" y="269.5" text-anchor="end">2<tspan class="exp" dy="-5">50</tspan></text>
+        <line class="grid" x1="52" y1="226.2" x2="664" y2="226.2"/>
+        <text class="tick" x="44" y="230.2" text-anchor="end">2<tspan class="exp" dy="-5">75</tspan></text>
+        <line class="grid" x1="52" y1="187.0" x2="664" y2="187.0"/>
+        <text class="tick" x="44" y="191.0" text-anchor="end">2<tspan class="exp" dy="-5">100</tspan></text>
+        <line class="grid" x1="52" y1="147.8" x2="664" y2="147.8"/>
+        <text class="tick" x="44" y="151.8" text-anchor="end">2<tspan class="exp" dy="-5">125</tspan></text>
+        <line class="grid" x1="52" y1="108.5" x2="664" y2="108.5"/>
+        <text class="tick" x="44" y="112.5" text-anchor="end">2<tspan class="exp" dy="-5">150</tspan></text>
+        <line class="grid" x1="52" y1="69.2" x2="664" y2="69.2"/>
+        <text class="tick" x="44" y="73.2" text-anchor="end">2<tspan class="exp" dy="-5">175</tspan></text>
+        <line class="grid" x1="52" y1="30.0" x2="664" y2="30.0"/>
+        <text class="tick" x="44" y="34.0" text-anchor="end">2<tspan class="exp" dy="-5">200</tspan></text>
+        <line class="grid faint-grid" x1="52.0" y1="30" x2="52.0" y2="344"/>
+        <text class="tick" x="52.0" y="362" text-anchor="middle">64</text>
+        <line class="grid faint-grid" x1="174.4" y1="30" x2="174.4" y2="344"/>
+        <text class="tick" x="174.4" y="362" text-anchor="middle">128</text>
+        <line class="grid faint-grid" x1="296.8" y1="30" x2="296.8" y2="344"/>
+        <text class="tick" x="296.8" y="362" text-anchor="middle">192</text>
+        <line class="grid faint-grid" x1="419.2" y1="30" x2="419.2" y2="344"/>
+        <text class="tick" x="419.2" y="362" text-anchor="middle">256</text>
+        <line class="grid faint-grid" x1="541.6" y1="30" x2="541.6" y2="344"/>
+        <text class="tick" x="541.6" y="362" text-anchor="middle">320</text>
+        <line class="grid faint-grid" x1="664.0" y1="30" x2="664.0" y2="344"/>
+        <text class="tick" x="664.0" y="362" text-anchor="middle">384</text>
+        <text class="axis" x="358" y="384" text-anchor="middle">bits in the prime subgroup order</text>
+        <text class="axis" x="14" y="187" text-anchor="middle" transform="rotate(-90 14 187)">group operations</text>
+        <path class="curve exhaustive" d="M52.0,243.5 L55.8,240.4 L59.6,237.2 L63.5,234.1 L67.3,231.0 L71.1,227.8 L75.0,224.7 L78.8,221.5 L82.6,218.4 L86.4,215.3 L90.2,212.1 L94.1,209.0 L97.9,205.8 L101.7,202.7 L105.5,199.6 L109.4,196.4 L113.2,193.3 L117.0,190.1 L120.9,187.0 L124.7,183.9 L128.5,180.7 L132.3,177.6 L136.2,174.4 L140.0,171.3 L143.8,168.2 L147.6,165.0 L151.4,161.9 L155.3,158.7 L159.1,155.6 L162.9,152.5 L166.8,149.3 L170.6,146.2 L174.4,143.0 L178.2,139.9 L182.0,136.8 L185.9,133.6 L189.7,130.5 L193.5,127.3 L197.3,124.2 L201.2,121.1 L205.0,117.9 L208.8,114.8 L212.7,111.6 L216.5,108.5 L220.3,105.4 L224.1,102.2 L227.9,99.1 L231.8,95.9 L235.6,92.8 L239.4,89.7 L243.2,86.5 L247.1,83.4 L250.9,80.2 L254.7,77.1 L258.6,74.0 L262.4,70.8 L266.2,67.7 L270.0,64.5 L273.9,61.4 L277.7,58.3 L281.5,55.1 L285.3,52.0 L289.1,48.8 L293.0,45.7 L296.8,42.6 L300.6,39.4 L304.4,36.3 L308.3,33.1 L312.1,30.0"/>
+        <path class="curve claim zhang" d="M52.0,242.2 L55.8,240.2 L59.6,238.3 L63.5,236.3 L67.3,234.4 L71.1,232.5 L75.0,230.6 L78.8,228.8 L82.6,226.9 L86.4,225.1 L90.2,223.3 L94.1,221.5 L97.9,219.8 L101.7,218.0 L105.5,216.3 L109.4,214.6 L113.2,212.9 L117.0,211.2 L120.9,209.5 L124.7,207.9 L128.5,206.2 L132.3,204.6 L136.2,203.0 L140.0,201.4 L143.8,199.8 L147.6,198.2 L151.4,196.6 L155.3,195.1 L159.1,193.5 L162.9,192.0 L166.8,190.5 L170.6,189.0 L174.4,187.5 L178.2,186.0 L182.0,184.5 L185.9,183.0 L189.7,181.6 L193.5,180.1 L197.3,178.7 L201.2,177.2 L205.0,175.8 L208.8,174.4 L212.7,173.0 L216.5,171.6 L220.3,170.2 L224.1,168.8 L227.9,167.4 L231.8,166.1 L235.6,164.7 L239.4,163.3 L243.2,162.0 L247.1,160.7 L250.9,159.3 L254.7,158.0 L258.6,156.7 L262.4,155.4 L266.2,154.1 L270.0,152.8 L273.9,151.5 L277.7,150.2 L281.5,148.9 L285.3,147.6 L289.1,146.3 L293.0,145.1 L296.8,143.8 L300.6,142.6 L304.4,141.3 L308.3,140.1 L312.1,138.8 L315.9,137.6 L319.8,136.4 L323.6,135.2 L327.4,133.9 L331.2,132.7 L335.1,131.5 L338.9,130.3 L342.7,129.1 L346.5,127.9 L350.3,126.8 L354.2,125.6 L358.0,124.4 L361.8,123.2 L365.6,122.1 L369.5,120.9 L373.3,119.7 L377.1,118.6 L380.9,117.4 L384.8,116.3 L388.6,115.1 L392.4,114.0 L396.2,112.9 L400.1,111.7 L403.9,110.6 L407.7,109.5 L411.6,108.4 L415.4,107.3 L419.2,106.1 L423.0,105.0 L426.9,103.9 L430.7,102.8 L434.5,101.7 L438.3,100.7 L442.1,99.6 L446.0,98.5 L449.8,97.4 L453.6,96.3 L457.4,95.2 L461.3,94.2 L465.1,93.1 L468.9,92.0 L472.8,91.0 L476.6,89.9 L480.4,88.9 L484.2,87.8 L488.1,86.8 L491.9,85.7 L495.7,84.7 L499.5,83.6 L503.4,82.6 L507.2,81.6 L511.0,80.5 L514.8,79.5 L518.6,78.5 L522.5,77.5 L526.3,76.5 L530.1,75.4 L534.0,74.4 L537.8,73.4 L541.6,72.4 L545.4,71.4 L549.2,70.4 L553.1,69.4 L556.9,68.4 L560.7,67.4 L564.6,66.4 L568.4,65.4 L572.2,64.4 L576.0,63.5 L579.9,62.5 L583.7,61.5 L587.5,60.5 L591.3,59.6 L595.1,58.6 L599.0,57.6 L602.8,56.6 L606.6,55.7 L610.4,54.7 L614.3,53.8 L618.1,52.8 L621.9,51.9 L625.8,50.9 L629.6,50.0 L633.4,49.0 L637.2,48.1 L641.1,47.1 L644.9,46.2 L648.7,45.2 L652.5,44.3 L656.4,43.4 L660.2,42.4 L664.0,41.5"/>
+        <path class="curve claim bochum" d="M52.0,279.8 L55.8,277.9 L59.6,276.0 L63.5,274.2 L67.3,272.3 L71.1,270.4 L75.0,268.5 L78.8,266.7 L82.6,264.8 L86.4,262.9 L90.2,261.1 L94.1,259.2 L97.9,257.3 L101.7,255.5 L105.5,253.6 L109.4,251.8 L113.2,249.9 L117.0,248.1 L120.9,246.2 L124.7,244.4 L128.5,242.5 L132.3,240.7 L136.2,238.8 L140.0,237.0 L143.8,235.1 L147.6,233.3 L151.4,231.5 L155.3,229.6 L159.1,227.8 L162.9,226.0 L166.8,224.1 L170.6,222.3 L174.4,220.5 L178.2,218.6 L182.0,216.8 L185.9,215.0 L189.7,213.1 L193.5,211.3 L197.3,209.5 L201.2,207.7 L205.0,205.8 L208.8,204.0 L212.7,202.2 L216.5,200.4 L220.3,198.6 L224.1,196.7 L227.9,194.9 L231.8,193.1 L235.6,191.3 L239.4,189.5 L243.2,187.7 L247.1,185.9 L250.9,184.0 L254.7,182.2 L258.6,180.4 L262.4,178.6 L266.2,176.8 L270.0,175.0 L273.9,173.2 L277.7,171.4 L281.5,169.6 L285.3,167.8 L289.1,166.0 L293.0,164.2 L296.8,162.4 L300.6,160.6 L304.4,158.8 L308.3,157.0 L312.1,155.2 L315.9,153.4 L319.8,151.6 L323.6,149.8 L327.4,148.0 L331.2,146.2 L335.1,144.4 L338.9,142.6 L342.7,140.8 L346.5,139.0 L350.3,137.2 L354.2,135.4 L358.0,133.6 L361.8,131.8 L365.6,130.0 L369.5,128.2 L373.3,126.4 L377.1,124.7 L380.9,122.9 L384.8,121.1 L388.6,119.3 L392.4,117.5 L396.2,115.7 L400.1,113.9 L403.9,112.2 L407.7,110.4 L411.6,108.6 L415.4,106.8 L419.2,105.0 L423.0,103.2 L426.9,101.5 L430.7,99.7 L434.5,97.9 L438.3,96.1 L442.1,94.3 L446.0,92.5 L449.8,90.8 L453.6,89.0 L457.4,87.2 L461.3,85.4 L465.1,83.7 L468.9,81.9 L472.8,80.1 L476.6,78.3 L480.4,76.6 L484.2,74.8 L488.1,73.0 L491.9,71.2 L495.7,69.5 L499.5,67.7 L503.4,65.9 L507.2,64.1 L511.0,62.4 L514.8,60.6 L518.6,58.8 L522.5,57.1 L526.3,55.3 L530.1,53.5 L534.0,51.7 L537.8,50.0 L541.6,48.2 L545.4,46.4 L549.2,44.7 L553.1,42.9 L556.9,41.1 L560.7,39.4 L564.6,37.6 L568.4,35.8 L572.2,34.1 L576.0,32.3 L579.9,30.5"/>
+        <path class="curve claim kiltz" d="M52.0,285.2 L55.8,284.1 L59.6,283.0 L63.5,281.8 L67.3,280.7 L71.1,279.6 L75.0,278.5 L78.8,277.5 L82.6,276.4 L86.4,275.4 L90.2,274.3 L94.1,273.3 L97.9,272.3 L101.7,271.3 L105.5,270.3 L109.4,269.3 L113.2,268.3 L117.0,267.3 L120.9,266.4 L124.7,265.4 L128.5,264.4 L132.3,263.5 L136.2,262.6 L140.0,261.7 L143.8,260.7 L147.6,259.8 L151.4,258.9 L155.3,258.0 L159.1,257.1 L162.9,256.2 L166.8,255.4 L170.6,254.5 L174.4,253.6 L178.2,252.8 L182.0,251.9 L185.9,251.1 L189.7,250.2 L193.5,249.4 L197.3,248.5 L201.2,247.7 L205.0,246.9 L208.8,246.1 L212.7,245.3 L216.5,244.5 L220.3,243.7 L224.1,242.9 L227.9,242.1 L231.8,241.3 L235.6,240.5 L239.4,239.7 L243.2,238.9 L247.1,238.1 L250.9,237.4 L254.7,236.6 L258.6,235.8 L262.4,235.1 L266.2,234.3 L270.0,233.6 L273.9,232.8 L277.7,232.1 L281.5,231.4 L285.3,230.6 L289.1,229.9 L293.0,229.2 L296.8,228.4 L300.6,227.7 L304.4,227.0 L308.3,226.3 L312.1,225.6 L315.9,224.8 L319.8,224.1 L323.6,223.4 L327.4,222.7 L331.2,222.0 L335.1,221.3 L338.9,220.6 L342.7,219.9 L346.5,219.3 L350.3,218.6 L354.2,217.9 L358.0,217.2 L361.8,216.5 L365.6,215.9 L369.5,215.2 L373.3,214.5 L377.1,213.9 L380.9,213.2 L384.8,212.5 L388.6,211.9 L392.4,211.2 L396.2,210.6 L400.1,209.9 L403.9,209.3 L407.7,208.6 L411.6,208.0 L415.4,207.3 L419.2,206.7 L423.0,206.0 L426.9,205.4 L430.7,204.8 L434.5,204.1 L438.3,203.5 L442.1,202.9 L446.0,202.2 L449.8,201.6 L453.6,201.0 L457.4,200.4 L461.3,199.8 L465.1,199.1 L468.9,198.5 L472.8,197.9 L476.6,197.3 L480.4,196.7 L484.2,196.1 L488.1,195.5 L491.9,194.9 L495.7,194.3 L499.5,193.7 L503.4,193.1 L507.2,192.5 L511.0,191.9 L514.8,191.3 L518.6,190.7 L522.5,190.1 L526.3,189.5 L530.1,188.9 L534.0,188.4 L537.8,187.8 L541.6,187.2 L545.4,186.6 L549.2,186.0 L553.1,185.5 L556.9,184.9 L560.7,184.3 L564.6,183.7 L568.4,183.2 L572.2,182.6 L576.0,182.0 L579.9,181.5 L583.7,180.9 L587.5,180.3 L591.3,179.8 L595.1,179.2 L599.0,178.7 L602.8,178.1 L606.6,177.5 L610.4,177.0 L614.3,176.4 L618.1,175.9 L621.9,175.3 L625.8,174.8 L629.6,174.2 L633.4,173.7 L637.2,173.1 L641.1,172.6 L644.9,172.1 L648.7,171.5 L652.5,171.0 L656.4,170.4 L660.2,169.9 L664.0,169.4"/>
+        <path class="curve generic" d="M52.0,294.0 L55.8,292.5 L59.6,290.9 L63.5,289.3 L67.3,287.8 L71.1,286.2 L75.0,284.6 L78.8,283.0 L82.6,281.5 L86.4,279.9 L90.2,278.3 L94.1,276.8 L97.9,275.2 L101.7,273.6 L105.5,272.1 L109.4,270.5 L113.2,268.9 L117.0,267.3 L120.9,265.8 L124.7,264.2 L128.5,262.6 L132.3,261.1 L136.2,259.5 L140.0,257.9 L143.8,256.4 L147.6,254.8 L151.4,253.2 L155.3,251.6 L159.1,250.1 L162.9,248.5 L166.8,246.9 L170.6,245.4 L174.4,243.8 L178.2,242.2 L182.0,240.7 L185.9,239.1 L189.7,237.5 L193.5,235.9 L197.3,234.4 L201.2,232.8 L205.0,231.2 L208.8,229.7 L212.7,228.1 L216.5,226.5 L220.3,225.0 L224.1,223.4 L227.9,221.8 L231.8,220.2 L235.6,218.7 L239.4,217.1 L243.2,215.5 L247.1,214.0 L250.9,212.4 L254.7,210.8 L258.6,209.3 L262.4,207.7 L266.2,206.1 L270.0,204.5 L273.9,203.0 L277.7,201.4 L281.5,199.8 L285.3,198.3 L289.1,196.7 L293.0,195.1 L296.8,193.6 L300.6,192.0 L304.4,190.4 L308.3,188.8 L312.1,187.3 L315.9,185.7 L319.8,184.1 L323.6,182.6 L327.4,181.0 L331.2,179.4 L335.1,177.9 L338.9,176.3 L342.7,174.7 L346.5,173.1 L350.3,171.6 L354.2,170.0 L358.0,168.4 L361.8,166.9 L365.6,165.3 L369.5,163.7 L373.3,162.2 L377.1,160.6 L380.9,159.0 L384.8,157.4 L388.6,155.9 L392.4,154.3 L396.2,152.7 L400.1,151.2 L403.9,149.6 L407.7,148.0 L411.6,146.5 L415.4,144.9 L419.2,143.3 L423.0,141.7 L426.9,140.2 L430.7,138.6 L434.5,137.0 L438.3,135.5 L442.1,133.9 L446.0,132.3 L449.8,130.8 L453.6,129.2 L457.4,127.6 L461.3,126.0 L465.1,124.5 L468.9,122.9 L472.8,121.3 L476.6,119.8 L480.4,118.2 L484.2,116.6 L488.1,115.1 L491.9,113.5 L495.7,111.9 L499.5,110.3 L503.4,108.8 L507.2,107.2 L511.0,105.6 L514.8,104.1 L518.6,102.5 L522.5,100.9 L526.3,99.4 L530.1,97.8 L534.0,96.2 L537.8,94.6 L541.6,93.1 L545.4,91.5 L549.2,89.9 L553.1,88.4 L556.9,86.8 L560.7,85.2 L564.6,83.7 L568.4,82.1 L572.2,80.5 L576.0,78.9 L579.9,77.4 L583.7,75.8 L587.5,74.2 L591.3,72.7 L595.1,71.1 L599.0,69.5 L602.8,68.0 L606.6,66.4 L610.4,64.8 L614.3,63.2 L618.1,61.7 L621.9,60.1 L625.8,58.5 L629.6,57.0 L633.4,55.4 L637.2,53.8 L641.1,52.3 L644.9,50.7 L648.7,49.1 L652.5,47.5 L656.4,46.0 L660.2,44.4 L664.0,42.8"/>
+        <circle class="mark solved" cx="80.7" cy="283.0" r="4.4"><title>ECC2-79: 79-bit group, about 2^38.8 operations</title></circle>
+        <circle class="mark solved" cx="99.8" cy="275.1" r="4.4"><title>ECC2-89: 89-bit group, about 2^43.9 operations</title></circle>
+        <circle class="mark solved" cx="111.3" cy="274.9" r="4.4"><title>ECC2K-95: 95-bit group, about 2^44.0 operations</title></circle>
+        <circle class="mark solved" cx="115.1" cy="268.9" r="4.4"><title>ECC2-97: 97-bit group, about 2^47.8 operations</title></circle>
+        <circle class="mark solved" cx="136.2" cy="264.9" r="4.4"><title>ECC2K-108: 108-bit group, about 2^50.4 operations</title></circle>
+        <circle class="mark solved" cx="138.1" cy="259.5" r="4.4"><title>ECC2-109: 109-bit group, about 2^53.8 operations</title></circle>
+        <circle class="mark open" cx="178.2" cy="248.6" r="4.4"><title>ECC2K-130: 130-bit group, about 2^60.8 operations</title></circle>
+        <circle class="mark open" cx="180.1" cy="242.2" r="4.4"><title>ECC2-131: 131-bit group, about 2^64.8 operations</title></circle>
+        <circle class="mark open" cx="241.3" cy="222.8" r="4.4"><title>ECC2K-163: 163-bit group, about 2^77.2 operations</title></circle>
+        <circle class="mark open" cx="241.3" cy="217.1" r="4.4"><title>ECC2-163: 163-bit group, about 2^80.8 operations</title></circle>
+        <circle class="mark open" cx="294.9" cy="195.1" r="4.4"><title>ECC2-191: 191-bit group, about 2^94.8 operations</title></circle>
+        <circle class="mark open" cx="384.8" cy="164.4" r="4.4"><title>ECC2K-238: 238-bit group, about 2^114.4 operations</title></circle>
+        <circle class="mark open" cx="384.8" cy="158.2" r="4.4"><title>ECC2-238: 238-bit group, about 2^118.3 operations</title></circle>
+        <circle class="mark open" cx="614.3" cy="69.9" r="4.4"><title>ECC2K-358: 358-bit group, about 2^174.6 operations</title></circle>
+        <circle class="mark open" cx="604.7" cy="67.4" r="4.4"><title>ECC2-353: 353-bit group, about 2^176.2 operations</title></circle>
+        <circle class="mark solved" cx="80.7" cy="282.5" r="4.4"><title>ECCp-79: 79-bit group, about 2^39.1 operations</title></circle>
+        <circle class="mark solved" cx="99.8" cy="274.9" r="4.4"><title>ECCp-89: 89-bit group, about 2^44.0 operations</title></circle>
+        <circle class="mark solved" cx="115.1" cy="268.5" r="4.4"><title>ECCp-97: 97-bit group, about 2^48.1 operations</title></circle>
+        <circle class="mark solved" cx="138.1" cy="258.9" r="4.4"><title>ECCp-109: 109-bit group, about 2^54.2 operations</title></circle>
+        <circle class="mark open" cx="180.1" cy="242.1" r="4.4"><title>ECCp-131: 131-bit group, about 2^64.9 operations</title></circle>
+        <circle class="mark open" cx="241.3" cy="216.8" r="4.4"><title>ECCp-163: 163-bit group, about 2^81.0 operations</title></circle>
+        <circle class="mark open" cx="294.9" cy="194.4" r="4.4"><title>ECCp-191: 191-bit group, about 2^95.3 operations</title></circle>
+        <circle class="mark open" cx="386.7" cy="156.7" r="4.4"><title>ECCp-239: 239-bit group, about 2^119.3 operations</title></circle>
+        <circle class="mark open" cx="616.2" cy="62.5" r="4.4"><title>ECCp-359: 359-bit group, about 2^179.3 operations</title></circle>
+        <circle class="mark flagship" cx="178.2" cy="248.6" r="7.5"/>
+        <line class="leader" x1="178.2" y1="257.6" x2="178.2" y2="274.6"/>
+        <text class="mono label" x="172.2" y="288.6" text-anchor="middle">ECC2K-130</text>
+        <text class="label small" x="172.2" y="303.6" text-anchor="middle">this project</text>
+        <rect class="legend-box" x="408" y="198" width="248" height="136" rx="5"/>
+        <line class="curve generic" x1="420" y1="214" x2="448" y2="214"/>
+        <text class="legend-text" x="458" y="218">square root, &#8730;(&#960;n/4)</text>
+        <line class="curve exhaustive" x1="420" y1="231" x2="448" y2="231"/>
+        <text class="legend-text" x="458" y="235">exhaustive search, n</text>
+        <line class="curve claim zhang" x1="420" y1="248" x2="448" y2="248"/>
+        <text class="legend-text" x="458" y="252">Zhang, L[1/2, &#8730;12]</text>
+        <line class="curve claim bochum" x1="420" y1="265" x2="448" y2="265"/>
+        <text class="legend-text" x="458" y="269">Bochum 2026/3187, C = 1</text>
+        <line class="curve claim kiltz" x1="420" y1="282" x2="448" y2="282"/>
+        <text class="legend-text" x="458" y="286">Kiltz, L[1/2, 2]</text>
+        <circle class="mark solved" cx="434" cy="299" r="4.4"/>
+        <text class="legend-text" x="458" y="303">Certicom estimate, solved</text>
+        <circle class="mark open" cx="434" cy="316" r="4.4"/>
+        <text class="legend-text" x="458" y="320">Certicom estimate, open</text>
+        <text class="note-in" x="58" y="44">Dashed: leading term only, not a cost</text>
+        </svg>
+        <figcaption>Solid: actual costs. Dashed: the <em>leading term</em> of each bound claimed in December 2026, with the o(1) in the exponent and the implied constants dropped — which is not legitimate, and is the point of drawing them. Generated by <code>tools/algorithm_figures.py</code> from the published catalogue; hover a marker for the challenge it belongs to.</figcaption>
+      </figure>
+      <p>Two things are worth reading off it. Zhang's bound, taken at face value with every hidden constant discarded, is still <em>above</em> the square-root line everywhere below about 388 bits; at 256 bits its leading term is 2<sup>151</sup> against 2<sup>128</sup> for rho, which is the author's own estimate. Kiltz's bound, treated the same way, drops below the square-root line at about 98 bits. Two bounds for the same problem that disagree by 64 bits of work at 256 bits are telling you that the hidden constants, not the exponent, decide everything in the range anyone cares about.</p>
+
+      <h3>The ledger</h3>
+      <div class="table-wrap board-wrap" role="region" aria-label="Algorithms for the elliptic curve discrete logarithm" tabindex="0"><table class="ledger">
+        <thead><tr>
+          <th scope="col">Algorithm</th><th scope="col">Expected time<small class="mem">and memory</small></th>
+          <th scope="col">What it needs from the curve</th>
+        </tr></thead>
+        <tbody>
+          <tr><th scope="rowgroup" colspan="3">Generic<small>uses only the group operation; Ω(√n) is a theorem</small></th></tr>
+          <tr>
+            <td><span class="algo">Exhaustive search<small>folklore</small></span></td>
+            <td class="cost">O(<var>n</var>)<small class="mem">O(1) memory</small></td>
+            <td class="why">Nothing. Tests <var>G</var>, 2<var>G</var>, 3<var>G</var>, … in turn; <var>n</var>/2 additions on average.</td>
+          </tr>
+          <tr>
+            <td><span class="algo">Baby-step giant-step<small>Shanks, 1971</small></span></td>
+            <td class="cost">O(√<var>n</var>)<small class="mem">O(√<var>n</var>) memory</small></td>
+            <td class="why">Nothing, and it is deterministic. The memory is what kills it: see <a href="#generic">below</a>.</td>
+          </tr>
+          <tr>
+            <td><span class="algo">Pollard rho<small>Pollard, 1978</small></span></td>
+            <td class="cost">√(π<var>n</var>/2)<small class="mem">O(1), tunable memory</small></td>
+            <td class="why">Nothing. Matches baby-step giant-step in time with negligible memory, which is why every record uses it.</td>
+          </tr>
+          <tr>
+            <td><span class="algo">Rho with the negation map<small>van Oorschot–Wiener; Bernstein–Lange–Schwabe</small></span></td>
+            <td class="cost">√(π<var>n</var>/4)<small class="mem">O(1), tunable memory</small></td>
+            <td class="why">That −<var>P</var> is cheap, which is true on every curve. A factor √2, at the cost of handling fruitless cycles.</td>
+          </tr>
+          <tr>
+            <td><span class="algo">Rho with Frobenius<small>Wiener–Zuccherato; Gallant–Lambert–Vanstone</small></span></td>
+            <td class="cost">√(π<var>n</var>/(4<var>m</var>))<small class="mem">O(1), tunable memory</small></td>
+            <td class="why">A Koblitz curve over GF(2<sup><var>m</var></sup>), so that squaring is an endomorphism. A further √<var>m</var>: on ECC2K-130, 11.4×.</td>
+          </tr>
+          <tr>
+            <td><span class="algo">Kangaroo, Gaudry–Schost<small>Pollard 2000; Galbraith–Pollard–Ruprai 2013</small></span></td>
+            <td class="cost">≈ 1.71√<var>w</var><small class="mem">O(1), tunable memory</small></td>
+            <td class="why">That <var>d</var> is known to lie in an interval of width <var>w</var> ≪ <var>n</var>; about 1.36√<var>w</var> with negation classes. The challenge targets are uniform, so this does not apply here.</td>
+          </tr>
+          <tr>
+            <td><span class="algo">Pohlig–Hellman<small>Pohlig–Hellman, 1978</small></span></td>
+            <td class="cost">O(Σ <var>e<sub>i</sub></var>(log <var>n</var> + √<var>p<sub>i</sub></var>))<small class="mem">O(√<var>p</var><sub>max</sub>) memory</small></td>
+            <td class="why">A composite group order. Security collapses to the largest prime factor; every challenge uses a prime-order subgroup, so there is nothing to collapse.</td>
+          </tr>
+
+          <tr class="structure"><th scope="rowgroup" colspan="3">Structure-dependent<small>uses the field, a subfield or a map to another variety</small></th></tr>
+          <tr class="structure">
+            <td><span class="algo">Index calculus over GF(<var>q<sup>n</sup></var>)<small>Semaev 2004; Gaudry 2009</small></span></td>
+            <td class="cost">Õ(<var>q</var><sup>2−2/<var>n</var></sup>)<small class="mem">Õ(<var>q</var>) memory</small></td>
+            <td class="why">An extension field with a proper subfield to descend to: <var>n</var> ≥ 3 fixed, <var>q</var> → ∞. The constant grows faster than exponentially in <var>n</var>. <a href="#index-calculus">Details</a>.</td>
+          </tr>
+          <tr class="structure">
+            <td><span class="algo">Diem's subexponential family<small>Diem, 2011</small></span></td>
+            <td class="cost">exp(O((log <var>q<sup>n</sup></var>)<sup>2/3</sup>))<small class="mem">subexponential memory</small></td>
+            <td class="why">A <em>family</em> of curves over GF(<var>q<sup>n</sup></var>) with <var>n</var> growing like √(log <var>q</var>). No single fixed curve is covered.</td>
+          </tr>
+          <tr class="structure">
+            <td><span class="algo">Weil descent, GHS<small>Frey; Gaudry–Hess–Smart, 2002</small></span></td>
+            <td class="cost">varies with the genus<small class="mem">varies memory</small></td>
+            <td class="why">GF(2<sup><var>m</var></sup>) with <var>m</var> <em>composite</em>. Menezes and Qu showed it gives nothing over rho for <var>m</var> prime, 160 ≤ <var>m</var> ≤ 600.</td>
+          </tr>
+
+          <tr class="transfer"><th scope="rowgroup" colspan="3">Transfers<small>move the problem into a group where subexponential methods exist</small></th></tr>
+          <tr class="transfer">
+            <td><span class="algo">Anomalous curves<small>Semaev; Smart; Satoh–Araki, 1998–99</small></span></td>
+            <td class="cost">O(log <var>q</var>)<small class="mem">O(log <var>q</var>) memory</small></td>
+            <td class="why">#<var>E</var>(GF(<var>q</var>)) = <var>q</var> exactly. A total break by a <var>p</var>-adic lift, and a one-line check during curve generation rules it out.</td>
+          </tr>
+          <tr class="transfer">
+            <td><span class="algo">MOV / Frey–Rück<small>Menezes–Okamoto–Vanstone 1993; Frey–Rück 1994</small></span></td>
+            <td class="cost"><var>L</var><sub><var>q<sup>k</sup></var></sub>[1/3, <var>c</var>]<small class="mem">subexponential memory</small></td>
+            <td class="why">A small embedding degree <var>k</var>, the least <var>k</var> with <var>n</var> | <var>q<sup>k</sup></var> − 1. Supersingular and pairing-friendly curves have <var>k</var> ≤ 24; a random curve has <var>k</var> ≈ <var>n</var>.</td>
+          </tr>
+
+          <tr class="claimed"><th scope="rowgroup" colspan="3">Claimed, December 2026<small>preprints; none independently verified — <a href="#subexponential">read this first</a></small></th></tr>
+          <tr class="claimed">
+            <td><span class="algo">Zhang<small>preprint 2612.02490, 15 Dec 2026</small></span></td>
+            <td class="cost"><var>L<sub>q</sub></var>[1/2, √12]<small class="mem">2<sup>O(√<var>b</var>)</sup> memory</small></td>
+            <td class="why">Nothing, it is claimed: any curve, deterministic. Largely AI-generated and unreviewed; the leading term alone stays above rho below ≈ 388 bits.</td>
+          </tr>
+          <tr class="claimed">
+            <td><span class="algo">Kiltz<small>preprint 2612.03048, 16 Dec 2026</small></span></td>
+            <td class="cost"><var>L<sub>q</sub></var>[1/2, 2]<small class="mem">2<sup>O(√<var>b</var>)</sup> memory</small></td>
+            <td class="why">The factorisation of ord(<var>P</var>) for the deterministic form; a Las Vegas variant without it. Unreviewed follow-up to Zhang.</td>
+          </tr>
+          <tr class="claimed">
+            <td><span class="algo">Akshima, Bacho, Huang, Kiltz et al.<small>IACR ePrint 2026/3187, 3 Dec 2026</small></span></td>
+            <td class="cost">2<sup>O(<var>b</var>/(log <var>b</var>)<sup>1/4</sup>)</sup><small class="mem">not stated here memory</small></td>
+            <td class="why">A prime field with log <var>r</var> = Θ(<var>b</var>). Subexponential, but far above √<var>n</var> at every size on this chart; a conventional submission rather than an AI-written one.</td>
+          </tr>
+
+          <tr class="quantum"><th scope="rowgroup" colspan="3">Quantum<small>needs hardware that does not exist at these sizes</small></th></tr>
+          <tr class="quantum">
+            <td><span class="algo">Shor's algorithm<small>Shor 1994; Roetteler et al. 2017</small></span></td>
+            <td class="cost">O(<var>b</var><sup>3</sup>) gates<small class="mem">≈ 2<var>b</var> logical qubits memory</small></td>
+            <td class="why">A fault-tolerant quantum computer. About 2,330 logical qubits and 1.26 × 10<sup>11</sup> Toffoli gates for a 256-bit curve, before error-correction overhead.</td>
+          </tr>
+        </tbody>
+      </table></div>
+      <p class="table-note">Row colour marks the family: teal generic, green structure-dependent, gold transfer, orange claimed and unverified, coral quantum. <var>b</var> is the bit size of the group order, <var>n</var> the group order, <var>q</var> the field size.</p>
+    </section>
+
+    <section id="selection">
+      <h2>Choosing an attack</h2>
+      <p>Given a curve and a point, the choice is almost mechanical. Four properties decide it, and all four are decidable from the published domain parameters.</p>
+      <figure class="diagram flow" tabindex="0">
+        <svg class="wide" viewBox="0 0 644 420" role="img" aria-label="A decision chain. If the group order is composite, use Pohlig-Hellman. If the curve is anomalous, use the p-adic logarithm. If the embedding degree is small, transfer with a pairing. If the field is an extension with a proper subfield, use Weil descent or index calculus. Otherwise only generic square-root search applies, which is where all 24 Certicom challenges land.">
+          <defs><marker id="fa" viewBox="0 0 9 9" refX="8" refY="4.5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrowhead" d="M0 0 9 4.5 0 9z"/></marker></defs>
+
+          <rect class="box" x="14" y="8" width="286" height="40" rx="5"/>
+          <text class="head" x="28" y="26">E over GF(q), point P of order n</text>
+          <text class="sub" x="28" y="41">target Q = dP, group order #E = h·n</text>
+
+          <rect class="box ask" x="14" y="76" width="286" height="38" rx="5"/>
+          <text x="28" y="100">Is the order of P composite?</text>
+          <rect class="box escape" x="340" y="72" width="290" height="46" rx="5"/>
+          <text class="head warn" x="354" y="90">Pohlig–Hellman</text>
+          <text class="sub" x="354" y="108">solve in each prime factor, recombine by CRT</text>
+
+          <rect class="box ask" x="14" y="144" width="286" height="38" rx="5"/>
+          <text x="28" y="168">Is #E(GF(q)) equal to q?</text>
+          <rect class="box escape" x="340" y="140" width="290" height="46" rx="5"/>
+          <text class="head warn" x="354" y="158">p-adic logarithm — total break</text>
+          <text class="sub" x="354" y="176">Semaev, Smart, Satoh–Araki: O(log q)</text>
+
+          <rect class="box ask" x="14" y="212" width="286" height="38" rx="5"/>
+          <text x="28" y="236">Is the embedding degree small?</text>
+          <rect class="box escape" x="340" y="208" width="290" height="46" rx="5"/>
+          <text class="head warn" x="354" y="226">MOV / Frey–Rück pairing transfer</text>
+          <text class="sub" x="354" y="244">index calculus in GF(q^k)*, L[1/3]</text>
+
+          <rect class="box ask" x="14" y="280" width="286" height="52" rx="5"/>
+          <text x="28" y="302">Does the field have a proper</text>
+          <text x="28" y="320">subfield to descend to?</text>
+          <rect class="box escape" x="340" y="276" width="290" height="60" rx="5"/>
+          <text class="head warn" x="354" y="294">Weil descent, or index calculus</text>
+          <text class="sub" x="354" y="312">GHS for composite m; summation polynomials</text>
+          <text class="sub" x="354" y="328">for GF(q^n), n ≥ 3 fixed</text>
+
+          <rect class="box land" x="14" y="358" width="616" height="50" rx="5"/>
+          <text class="head land-text" x="28" y="380">Generic square-root search — √(πn/4)</text>
+          <text class="sub" x="28" y="398">where all {{ challenges|length }} Certicom challenges land, and every record set so far</text>
+
+          <path class="flow-line" d="M157 48 V72" marker-end="url(#fa)"/>
+          <path class="flow-line" d="M157 114 V140" marker-end="url(#fa)"/>
+          <path class="flow-line" d="M157 182 V208" marker-end="url(#fa)"/>
+          <path class="flow-line" d="M157 250 V276" marker-end="url(#fa)"/>
+          <path class="flow-line" d="M157 332 V354" marker-end="url(#fa)"/>
+          <path class="flow-line" d="M300 95 H336" marker-end="url(#fa)"/>
+          <path class="flow-line" d="M300 163 H336" marker-end="url(#fa)"/>
+          <path class="flow-line" d="M300 231 H336" marker-end="url(#fa)"/>
+          <path class="flow-line" d="M300 306 H336" marker-end="url(#fa)"/>
+          <text class="edge" x="310" y="89">YES</text>
+          <text class="edge" x="310" y="157">YES</text>
+          <text class="edge" x="310" y="225">YES</text>
+          <text class="edge" x="310" y="300">YES</text>
+          <text class="edge" x="164" y="64">NO</text>
+          <text class="edge" x="164" y="132">NO</text>
+          <text class="edge" x="164" y="200">NO</text>
+          <text class="edge" x="164" y="268">NO</text>
+          <text class="edge" x="164" y="348">NO</text>
+        </svg>
+        <figcaption>Each "yes" is an escape from the square-root bound. <code>tools/attack_audit.py</code> answers all four questions from the pinned parameters for every challenge; the <a href="#frontier">audit below</a> is its output.</figcaption>
+      </figure>
+      <div class="callout">
+        <p><strong>The audit says no, {{ challenges|length }} times.</strong> No challenge curve is anomalous. None is supersingular. No embedding degree is small — the search found no <var>k</var> ≤ {{ "{:,}".format(audit_max_k) }} with <var>q<sup>k</sup></var> ≡ 1 (mod <var>n</var>) for any of them. And every binary field in the collection has <em>prime</em> extension degree — 79, 89, 97, 109, 131, 163, 191, 239, 359 — so GF(2<sup><var>m</var></sup>) has no proper subfield but GF(2), and there is nothing for Weil descent to descend to. Run it yourself: <code>python3 tools/attack_audit.py</code>.</p>
+      </div>
+    </section>
+
+    <section id="generic">
+      <h2>Generic search</h2>
+      <p>Shoup's bound says the best a generic algorithm can do is √<var>n</var> group operations. Two algorithms reach it, and they differ in exactly one respect.</p>
+      <p><strong>Baby-step giant-step</strong> writes <var>d</var> = <var>i</var>√<var>n</var> + <var>j</var>, builds a table of the √<var>n</var> points <var>j</var><var>G</var>, then steps from <var>Q</var> in strides of √<var>n</var><var>G</var> until it hits the table. It is deterministic, which is sometimes worth having. It also needs to store √<var>n</var> points, and that is the end of it: for ECC2K-130, with <var>n</var> ≈ 2<sup>129</sup>, the table has 2<sup>64.5</sup> entries. At seventeen bytes an entry — the packed field element the <a href="#kernels">GPU kernels</a> actually use — that is about 440 exabytes, and every byte of it has to be randomly addressable while the giant steps run. No amount of hardware changes the shape of that number.</p>
+      <p><strong>Pollard rho</strong> gets the same running time with constant memory, by replacing the table with a collision in a pseudo-random walk. That is the whole reason every discrete logarithm record, on every curve, has been set with rho and not with baby-step giant-step. The next three sections are about rho because the project runs rho.</p>
+      <p><strong>Pohlig–Hellman</strong> is not a competitor but a precondition: if the group order factors, every attack above runs in the small factors instead. Every challenge publishes a prime <var>n</var> with a small cofactor, so there is nothing to reduce to.</p>
+      <p><strong>Kangaroo methods</strong> beat rho when <var>d</var> is known to lie in a short interval: about 1.71√<var>w</var> for an interval of width <var>w</var>, or 1.36√<var>w</var> once the negation map is folded in. Challenge targets are uniform over the whole group, so <var>w</var> = <var>n</var> and the interval methods lose to plain rho.</p>
+    </section>
+
+    <section id="rho">
+      <h2>Pollard rho</h2>
+      <p>Pick a function <var>f</var> that maps points to points and looks random, but where every point it produces is a known combination <var>a</var><var>G</var> + <var>b</var><var>Q</var>. Start somewhere and iterate: <var>R</var><sub>i+1</sub> = <var>f</var>(<var>R</var><sub>i</sub>). The group is finite, so the walk must eventually repeat a point. From then on it loops, and the path traced out looks like the Greek letter ρ.</p>
+      <figure class="diagram" tabindex="0">
+        <svg class="narrow" viewBox="0 0 420 290" role="img" aria-label="A rho-shaped walk: a tail of points leads into a cycle; the first repeated point closes the loop.">
+          <defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M0 0 8 4 0 8z"/></marker></defs>
+          <polyline class="walk" points="36,262 78,240 120,218 163,192 205,167" marker-end="url(#arrow)"/>
+          <circle class="loop" cx="285" cy="130" r="85"/>
+          <circle class="step" cx="36" cy="262" r="4.5"/><circle class="step" cx="78" cy="240" r="4.5"/><circle class="step" cx="120" cy="218" r="4.5"/><circle class="step" cx="163" cy="192" r="4.5"/>
+          <circle class="step" cx="249" cy="207" r="4.5"/><circle class="step" cx="307" cy="212" r="4.5"/><circle class="step" cx="355" cy="179" r="4.5"/><circle class="step" cx="370" cy="123" r="4.5"/><circle class="step" cx="345" cy="70" r="4.5"/><circle class="step" cx="292" cy="45" r="4.5"/><circle class="step" cx="236" cy="60" r="4.5"/><circle class="step" cx="203" cy="108" r="4.5"/>
+          <circle class="hit" cx="208" cy="166" r="7"/>
+          <text x="26" y="284">R₀</text>
+          <text class="label" x="70" y="206">tail</text>
+          <text class="label" x="270" y="134">cycle</text>
+          <text class="label" x="104" y="150">first repeat:</text>
+          <text class="label" x="104" y="166">Rᵢ = Rⱼ</text>
+        </svg>
+        <figcaption>A walk on a finite set must repeat. The first repeated point gives two expressions for the same point.</figcaption>
+      </figure>
+      <p>At the repeat, two different combinations name the same point: <var>a</var><var>G</var> + <var>b</var><var>Q</var> = <var>a′</var><var>G</var> + <var>b′</var><var>Q</var>. Since <var>Q</var> = <var>d</var><var>G</var>, that gives <var>d</var> ≡ (<var>a</var> − <var>a′</var>) / (<var>b′</var> − <var>b</var>) mod <var>n</var>, unless <var>b</var> = <var>b′</var>, which is vanishingly unlikely.</p>
+      <p>How long until the first repeat? It is the birthday problem. If <var>f</var> behaves like a random function on a set of size <var>N</var>, the expected number of steps is</p>
+      <p class="formula"><var>E</var> = √(π<var>N</var>/2)</p>
+      <p>and the chance of having seen a repeat after <var>k</var> steps is about 1 − exp(−<var>k</var>²/2<var>N</var>).</p>
+      <p>Real walks are not truly random. The usual choice, an <em>r-adding walk</em>, splits the curve into <var>r</var> classes by a hash of the point and adds a fixed precomputed point for each class. With enough classes it behaves close to random; the all-curve worker here uses 32.</p>
+    </section>
+
+    <section id="parallel">
+      <h2>Many walks at once</h2>
+      <p>One walk cannot be split across machines, but many walks can share one search. If two walks ever land on the same point they stay together from then on, because <var>f</var> is deterministic. A collision between any two walks is as useful as a walk meeting itself, so <var>m</var> machines finish about <var>m</var> times faster.</p>
+      <p>The trick, from van Oorschot and Wiener, is to report only rare <em>distinguished points</em>: points with an easily tested property, such as a run of zero bits. Each walk runs until it hits one, uploads it with its coefficients, and carries on. When two walks merge, they reach the same distinguished point soon after, and the server sees the same point arrive twice.</p>
+      <figure class="diagram" tabindex="0">
+        <svg class="wide" viewBox="0 0 640 262" role="img" aria-label="Three walks run left to right. Walks 1 and 2 merge partway, travel together, and report the same distinguished point. Walk 3 never meets them.">
+          <polyline class="walk" points="24,48 88,40 152,56 216,46 280,62 344,84 408,108"/>
+          <polyline class="walk" points="24,180 88,172 152,182 216,164 280,148 344,126 408,108"/>
+          <polyline class="walk merged" points="408,108 472,116 536,110 608,118"/>
+          <polyline class="walk faint" points="24,232 88,224 152,236 216,226 280,234 344,222 408,230 472,224 536,234 608,226"/>
+          <g class="steps"><circle cx="24" cy="48" r="3"/><circle cx="88" cy="40" r="3"/><circle cx="152" cy="56" r="3"/><circle cx="280" cy="62" r="3"/><circle cx="344" cy="84" r="3"/><circle cx="24" cy="180" r="3"/><circle cx="88" cy="172" r="3"/><circle cx="152" cy="182" r="3"/><circle cx="216" cy="164" r="3"/><circle cx="344" cy="126" r="3"/><circle cx="472" cy="116" r="3"/><circle cx="608" cy="118" r="3"/><circle cx="24" cy="232" r="3"/><circle cx="88" cy="224" r="3"/><circle cx="152" cy="236" r="3"/><circle cx="216" cy="226" r="3"/><circle cx="280" cy="234" r="3"/><circle cx="408" cy="230" r="3"/><circle cx="472" cy="224" r="3"/><circle cx="536" cy="234" r="3"/><circle cx="608" cy="226" r="3"/></g>
+          <rect class="dp" x="211" y="41" width="10" height="10"/><rect class="dp" x="275" y="143" width="10" height="10"/><rect class="dp" x="339" y="217" width="10" height="10"/>
+          <rect class="dp shared" x="529" y="103" width="14" height="14"/>
+          <circle class="hit" cx="408" cy="108" r="6"/>
+          <text class="label" x="30" y="30">walk 1</text><text class="label" x="30" y="206">walk 2</text><text class="label" x="30" y="256">walk 3</text>
+          <text class="label" x="378" y="88">walks meet</text>
+          <text class="label accent" x="470" y="146">same distinguished</text><text class="label accent" x="470" y="162">point twice → d</text>
+          <g class="legend"><rect class="dp" x="472" y="14" width="10" height="10"/><text class="label" x="490" y="24">distinguished point</text></g>
+        </svg>
+        <figcaption>Only the squares are uploaded. Once walks 1 and 2 meet, they report the same next distinguished point, and the server can solve for <var>d</var>.</figcaption>
+      </figure>
+      <p>If a fraction <var>p</var> of points are distinguished, each walk uploads a point every 1/<var>p</var> steps on average, and a merge is noticed about 1/<var>p</var> steps after it happens. Workers choose <var>p</var> small enough that the uploads stay manageable and large enough that the steps still running inside unfinished walks are a small share of the total.</p>
+    </section>
+
+    <section id="automorphisms">
+      <h2>Fewer points to search</h2>
+      <p>Rho's cost depends on the size of the set it walks on, so any way to make the walk treat several points as one helps. Every curve has the negation map: <var>P</var> and −<var>P</var> share an x-coordinate. A walk on the pairs {<var>P</var>, −<var>P</var>} searches a set half the size, which saves a factor of √2.</p>
+      <p>Koblitz curves such as ECC2K-130 have more. Their equation has coefficients in GF(2), so the Frobenius map σ(<var>x</var>, <var>y</var>) = (<var>x</var>², <var>y</var>²) sends curve points to curve points, and on the prime-order subgroup it acts as multiplication by a fixed scalar. Applying σ 131 times returns to the start, so each point has 131 Frobenius images and 262 once negation is included. A walk on those classes saves a further factor of √131 ≈ 11.4.</p>
+      <p>These savings are exactly what separates Certicom's estimates from the plain √(π<var>n</var>/2). For ordinary curves Certicom uses √(π<var>n</var>/4), with negation; for Koblitz curves over GF(2<sup><var>m</var></sup>) it uses √(π<var>n</var>/(4<var>m</var>)), with negation and Frobenius. For ECC2K-130, with <var>n</var> ≈ 2<sup>129</sup>, that is 2<sup>60.81</sup> ≈ 2.0 × 10<sup>18</sup>, the figure in its table.</p>
+      <p>This is the one place where curve structure is already paying on these challenges, and it is worth being precise about how much: an automorphism group of size <var>s</var> buys a factor √<var>s</var>, never more. It is a constant-factor saving on a square-root algorithm, not a change of exponent.</p>
+      <div class="callout">
+        <p><strong>On this site.</strong> The ECC2K-130 GPU worker walks on the 262-point classes, so its expected work is Certicom's 2<sup>60.8</sup>. The newer all-curve worker uses a plain 32-way adding walk with no automorphism quotient yet, so its expectation is √(π<var>n</var>/2), a factor of √2 (or √(2<var>m</var>) on Koblitz curves) above Certicom's figure. Each challenge page shows both numbers. Folding the negation map into that walk without falling into short <em>fruitless cycles</em> is known, fiddly work, and a good place to contribute.</p>
+      </div>
+    </section>
+
+    <section id="index-calculus">
+      <h2>Index calculus</h2>
+      <p>Index calculus is what broke discrete logarithms in the multiplicative group of a finite field, and what the number field sieve does to factoring. The shape is always the same: fix a <em>factor base</em> of elements whose logarithms you want; collect <em>relations</em>, each a random element rewritten as a combination of factor base elements; and solve the resulting sparse linear system for all of the factor base logarithms at once. Relations are cheap to verify and expensive to find, and the linear algebra grows with the factor base, so everything turns on one trade-off.</p>
+      <figure class="diagram pipe" tabindex="0">
+        <svg class="wide" viewBox="0 0 640 300" role="img" aria-label="Three stages. First, choose a factor base of points whose x-coordinate lies in a subspace. Second, search for relations by solving a summation polynomial system with a Groebner basis. Third, solve the sparse linear system. A larger factor base makes relations easier and the linear algebra dearer.">
+          <defs><marker id="pa" viewBox="0 0 9 9" refX="8" refY="4.5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrowhead" d="M0 0 9 4.5 0 9z"/></marker></defs>
+
+          <rect class="stage" x="8" y="34" width="180" height="146" rx="6"/>
+          <text class="n" x="22" y="56">01</text>
+          <text x="22" y="76" font-weight="600">Factor base</text>
+          <text class="sub" x="22" y="98">F = { P ∈ E : x(P) ∈ V }</text>
+          <text class="sub" x="22" y="116">V a GF(q)-subspace of</text>
+          <text class="sub" x="22" y="132">the field, dim V = 1</text>
+          <text class="cost" x="22" y="160">|F| ≈ q</text>
+
+          <rect class="stage hot" x="224" y="34" width="190" height="146" rx="6"/>
+          <text class="n" x="238" y="56">02</text>
+          <text x="238" y="76" font-weight="600">Relation search</text>
+          <text class="sub" x="238" y="98">R = aG + bQ, random</text>
+          <text class="sub" x="238" y="116">Sₘ₊₁(x₁, …, xₘ, x(R)) = 0</text>
+          <text class="sub" x="238" y="132">Weil descent → system</text>
+          <text class="sub" x="238" y="148">over GF(q) → Gröbner basis</text>
+          <text class="cost" x="238" y="170">one R in ≈ m! succeeds</text>
+
+          <rect class="stage" x="450" y="34" width="182" height="146" rx="6"/>
+          <text class="n" x="464" y="56">03</text>
+          <text x="464" y="76" font-weight="600">Linear algebra</text>
+          <text class="sub" x="464" y="98">|F| + ε relations,</text>
+          <text class="sub" x="464" y="116">sparse, m per row</text>
+          <text class="sub" x="464" y="132">Wiedemann over Z/nZ</text>
+          <text class="cost" x="464" y="160">Õ(|F|² · m)</text>
+
+          <path class="flow-line" d="M188 107 H220" marker-end="url(#pa)"/>
+          <path class="flow-line" d="M414 107 H446" marker-end="url(#pa)"/>
+
+          <path class="tension" d="M96 206 V228 H544 V206" marker-end="url(#pa)"/>
+          <path class="tension" d="M544 228 H96 V206" marker-end="url(#pa)"/>
+          <text class="tension-text" x="320" y="252" text-anchor="middle">larger factor base → relations easier, linear algebra dearer</text>
+          <text class="cost" x="320" y="276" text-anchor="middle">total ≈ |F| · (cost of one Gröbner solve) / Pr[decomposes] + Õ(|F|² m)</text>
+          <text class="n" x="8" y="22">THE BOTTLENECK MODEL</text>
+        </svg>
+        <figcaption>The elliptic index calculus pipeline. Stage 2 is the binding stage at every size anyone has run: the Gröbner solve, not the relation count, is what costs.</figcaption>
+      </figure>
+
+      <h3>What replaces smoothness</h3>
+      <p>In a multiplicative group, a relation is an integer that factors over small primes, and you can tell by trying to divide. An elliptic curve has no such notion — "small" means nothing on a curve, and there is no factorisation to attempt. Semaev's answer in 2004 was the <em>summation polynomials</em>: <var>S</var><sub><var>m</var>+1</sub>(<var>x</var><sub>1</sub>, …, <var>x</var><sub><var>m</var>+1</sub>) vanishes exactly when there are points <var>P</var><sub><var>i</var></sub> with x-coordinate <var>x</var><sub><var>i</var></sub> whose sum is the point at infinity. Deciding whether a point decomposes over the factor base becomes deciding whether a polynomial system has a solution with every coordinate in the right subspace.</p>
+      <p>That trade is not free. The degree of <var>S</var><sub><var>m</var>+1</sub> in each variable is 2<sup><var>m</var>−1</sup>, so the systems grow violently with the number of points per relation:</p>
+      <div class="table-wrap" tabindex="0"><table class="odds">
+        <thead><tr><th>Points per relation <var>m</var></th><th class="num">Polynomial</th><th class="num">Degree in each <var>x<sub>i</sub></var></th><th class="num">Bézout bound on the descended system</th></tr></thead>
+        <tbody>
+          <tr><td>2</td><td class="num"><var>S</var><sub>3</sub></td><td class="num">2</td><td class="num">4</td></tr>
+          <tr><td>3</td><td class="num"><var>S</var><sub>4</sub></td><td class="num">4</td><td class="num">64</td></tr>
+          <tr><td>4</td><td class="num"><var>S</var><sub>5</sub></td><td class="num">8</td><td class="num">4,096</td></tr>
+          <tr><td>5</td><td class="num"><var>S</var><sub>6</sub></td><td class="num">16</td><td class="num">1,048,576</td></tr>
+          <tr><td>6</td><td class="num"><var>S</var><sub>7</sub></td><td class="num">32</td><td class="num">1.07 × 10<sup>9</sup></td></tr>
+        </tbody>
+      </table></div>
+      <p class="table-note">The Bézout bound is 2<sup><var>m</var>(<var>m</var>−1)</sup> for the <var>m</var>-variable system obtained by Weil restriction. A Gröbner basis computation does not have to meet that bound, and in practice does not, but no proved bound on the solving degree exists for these systems — which is the single most important open problem in the area.</p>
+
+      <h3>What is actually proved</h3>
+      <p>Gaudry showed in 2009 that for a <em>fixed</em> extension degree <var>n</var> ≥ 3 and growing base field, this gives Õ(<var>q</var><sup>2−2/<var>n</var></sup>) against the generic <var>q</var><sup><var>n</var>/2</sup>: asymptotically better from <var>n</var> = 3 upward. The constant hidden in the Õ grows faster than exponentially in <var>n</var>, because it contains the Gröbner computation, so the statement is about large <var>q</var> at small fixed <var>n</var> and says nothing about any particular curve. Diem obtained genuine subexponential bounds in 2011, but for families of curves over GF(<var>q<sup>n</sup></var>) in which <var>n</var> grows with <var>q</var> at a prescribed rate — again a statement about a family, not about a curve you were handed.</p>
+
+      <h3>Why none of it touches these challenges</h3>
+      <p>Both lines of work need a field that is an extension of a proper subfield, and need the extension degree to sit in a particular range. The Certicom collection offers neither.</p>
+      <ul class="plain">
+        <li><strong>The {{ challenges|selectattr("curve_type", "equalto", "prime")|list|length }} prime-field challenges</strong> are over GF(<var>p</var>). There is no subfield, no Weil restriction, and no published index calculus for ECDLP over a prime field that beats √<var>n</var> — the summation polynomial machinery has no foothold at <var>n</var> = 1.</li>
+        <li><strong>The {{ challenges|rejectattr("curve_type", "equalto", "prime")|list|length }} binary-field challenges</strong> are over GF(2<sup><var>m</var></sup>) with <var>m</var> ∈ {79, 89, 97, 109, 131, 163, 191, 239, 359}, and every one of those degrees is prime. The only subfield is GF(2) itself, so the descent produces a system over GF(2) in <var>m</var> variables, and the entire difficulty moves into the Gröbner solve.</li>
+      </ul>
+      <p>That last case is where the interesting fight has been. Faugère, Perret, Petit and Renault, and Petit and Quisquater, argued in 2012 that the descended binary systems have small "first fall degree" and therefore yield a subexponential attack on GF(2<sup><var>m</var></sup>) for prime <var>m</var>. The assumption that the first fall degree controls the solving degree was later shown not to be justified in general — by Huang, Kosters and Yeo through the last fall degree, and by subsequent analyses of the same systems. No record on a binary curve of any cryptographic size has been set by index calculus; every one has been set by rho.</p>
+      <div class="claim-note">
+        <p><strong>Where a real advance would show up first.</strong> A method that genuinely beat √<var>n</var> on GF(2<sup>131</sup>) would announce itself on ECC2-131 or ECC2K-130 long before it touched a 256-bit prime curve, which is one reason this project keeps the small end of the ladder open. If you have such a method, the fastest way to be believed is a solved challenge.</p>
+      </div>
+    </section>
+
+    <section id="transfers">
+      <h2>Transfer attacks</h2>
+      <p>A transfer leaves the discrete logarithm untouched and moves it somewhere easier. Two are classical, both are fatal when they apply, and both are ruled out by a check that takes milliseconds.</p>
+      <h3>Anomalous curves</h3>
+      <p>If #<var>E</var>(GF(<var>q</var>)) = <var>q</var> exactly — the trace of Frobenius is 1 — then lifting the curve to the <var>q</var>-adics and applying the formal logarithm turns the discrete logarithm into a division in GF(<var>q</var>). The cost is O(log <var>q</var>): a 256-bit anomalous curve is broken on a laptop in milliseconds. Found independently by Semaev, Smart, and Satoh and Araki in 1998 and 1999. No challenge curve is anomalous; the audit checks #<var>E</var> = <var>h</var>·<var>n</var> against <var>q</var> directly.</p>
+      <h3>Pairings: MOV and Frey–Rück</h3>
+      <p>The Weil and Tate pairings embed the curve group into GF(<var>q<sup>k</sup></var>)*, where <var>k</var> is the <em>embedding degree</em>, the least <var>k</var> with <var>n</var> dividing <var>q<sup>k</sup></var> − 1. Discrete logarithms in a finite field are subexponential, <var>L</var>[1/3], so a small <var>k</var> converts a hard problem into a merely large one. Supersingular curves have <var>k</var> ≤ 6; pairing-friendly curves are built with <var>k</var> between 2 and 24 on purpose. A curve chosen at random has <var>k</var> of the same order as <var>n</var>, and the transfer is worse than useless.</p>
+      <p>This is the one structural property that is expensive to rule out properly, because computing <var>k</var> exactly means factoring <var>n</var> − 1. What matters for security is only that <var>k</var> is <em>not small</em>, and that is cheap: the audit multiplies <var>q</var> modulo <var>n</var> up to 2<sup>20</sup> times and finds no <var>k</var> at which it reaches 1, for any of the {{ challenges|length }} curves.</p>
+      <h3>Weil descent</h3>
+      <p>Frey's descent idea, made concrete by Gaudry, Hess and Smart, maps a curve over GF(2<sup><var>m</var></sup>) to the Jacobian of a curve of higher genus over a subfield, where index calculus runs faster. It needs <var>m</var> composite, and Menezes and Qu showed that for prime <var>m</var> between 160 and 600 the construction gives nothing over rho. The challenge degrees are all prime, so the question does not arise.</p>
+    </section>
+
+    <section id="subexponential">
+      <h2>The December 2026 claims</h2>
+      <div class="claim-note">
+        <p><strong>Read this as unverified.</strong> Three preprints posted in December 2026 claim subexponential algorithms for ECDLP on arbitrary curves. None has been peer reviewed, two are described by their own authors as largely AI-generated, and no independent implementation or verification has appeared as of this writing. They are listed here because they are the only live claims against the square-root bound, not because this project treats them as results.</p>
+      </div>
+      <p><strong>Zhang</strong> (preprint 2612.02490, 15 December) claims a deterministic <var>L<sub>q</sub></var>[1/2, √12] algorithm for any curve over any finite field, by deforming the curve to a split nodal cubic and converting the counting problem to a zero test on elliptic nets. The author's own estimate at 256 bits is about 2<sup>151</sup> operations, against 2<sup>128</sup> for rho — that is, the claimed algorithm is slower than rho at the size everyone cares about, and the preprint does not identify any size at which it wins.</p>
+      <p><strong>Kiltz</strong> (preprint 2612.03048, 16 December) replaces the binary search in Zhang's argument with nested theta sums over an isotropic plane and claims <var>L<sub>q</sub></var>[1/2, 2], with a deterministic form that needs the factorisation of the order of the base point and a Las Vegas form that does not.</p>
+      <p><strong>Akshima, Bacho, Huang, Kiltz, Nishaburi, Nooripoor, Tittelbach and Wiedijk</strong> (IACR ePrint 2026/3187, 3 December, Ruhr University Bochum and MPI-SP) take a different route, Boolean tensor networks, and claim expected time 2<sup>O(<var>b</var>/(log <var>b</var>)<sup>1/4</sup>)</sup> over <var>b</var>-bit prime fields, beating the generic bound asymptotically when log <var>r</var> = Θ(<var>b</var>). This is a conventional submission rather than an AI-written one, and the bound it claims is much weaker: at the sizes in the chart it is far above √<var>n</var>, and with the implied constant generously taken as 1 it would not cross the square-root line until roughly 65,000 bits.</p>
+      <h3>What the arithmetic says</h3>
+      <p>Take the two <var>L</var>[1/2] claims at face value, drop the o(1) in the exponent and every implied constant, and ask where each leading term falls below √(π<var>n</var>/4):</p>
+      <div class="table-wrap" tabindex="0"><table class="odds">
+        <thead><tr><th>Claim</th><th class="num">Leading term at 131 bits</th><th class="num">at 256 bits</th><th class="num">Crosses √<var>n</var> at</th></tr></thead>
+        <tbody>
+          <tr><td>Square-root search √(π<var>n</var>/4)</td><td class="num">2<sup>65.3</sup></td><td class="num">2<sup>127.8</sup></td><td class="num">—</td></tr>
+          <tr><td>Zhang, <var>L</var>[1/2, √12]</td><td class="num">2<sup>101.1</sup></td><td class="num">2<sup>151.5</sup></td><td class="num">≈ 388 bits</td></tr>
+          <tr><td>Kiltz, <var>L</var>[1/2, 2]</td><td class="num">2<sup>58.4</sup></td><td class="num">2<sup>87.5</sup></td><td class="num">≈ 98 bits</td></tr>
+          <tr><td>ePrint 2026/3187, constant taken as 1</td><td class="num">2<sup>80.4</sup></td><td class="num">2<sup>152.2</sup></td><td class="num">≈ 65,500 bits</td></tr>
+        </tbody>
+      </table></div>
+      <p class="table-note">Computed by <code>tools/algorithm_figures.py</code>. These are not cost predictions and must not be read as any: the discarded terms are exactly what decides a real running time, which is why two preprints a day apart differ by 64 bits at 256 bits.</p>
+      <p>The honest summary is that an asymptotic exponent is not a speed. A claim of this kind becomes interesting to this project the moment someone exhibits the crossover size and an implementation that reaches it — at which point the small end of this ladder is the natural place to demonstrate it. Nothing on this page has changed what the workers run.</p>
+    </section>
+
+    <section id="quantum">
+      <h2>Quantum attacks</h2>
+      <p>Shor's algorithm solves ECDLP in polynomial time on a fault-tolerant quantum computer, by finding the period of a function built from the group operation. The group structure that makes rho a square-root algorithm is exactly what Shor exploits, so there is no quantum analogue of "pick a stronger curve of the same size": the cost grows polynomially in the bit size and that is that.</p>
+      <p>The useful question is resources rather than asymptotics. Roetteler, Naehrig, Svore and Lauter's 2017 estimate for a 256-bit curve is about 2,330 logical qubits and 1.26 × 10<sup>11</sup> Toffoli gates — before error correction, which multiplies the physical qubit count by three or four orders of magnitude and the wall-clock time by the code cycle. Against that, a classical GPU fleet running rho on a 130-bit curve is a few machine-years, today, on hardware you can rent by the hour. The crossover where a fault-tolerant machine beats classical hardware sits well above the sizes in this collection.</p>
+      <p>For this project the practical consequence is narrow: the challenges are a classical benchmark, and a quantum computer that could solve one of them could also solve every deployed curve, which would make the ladder moot rather than interesting.</p>
+    </section>
+
+    <section id="frontier">
+      <h2>The Certicom frontier</h2>
+      <p>The {{ open_challenges|length }} unsolved challenges, with each structural escape from the square-root bound checked against the pinned domain parameters rather than assumed. Every column is the output of <code>tools/attack_audit.py</code>; the embedding degree column reports the bound searched, not a proof that <var>k</var> is infinite.</p>
+      <div class="table-wrap board-wrap" role="region" aria-label="Attack audit of the unsolved challenges" tabindex="0"><table class="audit">
+        <thead><tr>
+          <th scope="col">Challenge</th><th scope="col" class="num">Group bits</th>
+          <th scope="col" class="col-l">Anomalous</th><th scope="col" class="col-l">Supersingular</th>
+          <th scope="col" class="num col-l">Embedding degree</th>
+          <th scope="col" class="col-l">Subfield</th>
+          <th scope="col" class="col-s">Non-generic escape</th>
+          <th scope="col" class="num">Best known attack</th>
+        </tr></thead>
+        <tbody>
+        {% for challenge in open_challenges|sort(attribute="family_order")|sort(attribute="field_bits") %}
+          {% set row = audit[challenge.id] %}
+          <tr style="--tone:var(--{{ tones.get(challenge.field_bits, 'teal') }})">
+            <td class="identity" data-label="Challenge">{{ names.symbol(challenge) }}<a class="name" href="/challenges/{{ challenge.id }}">{{ challenge.public().name }}</a>
+              <small class="curve-kind">{% if row.binary %}GF(2<sup>{{ row.extension_degree }}</sup>){% else %}GF(p), {{ row.field_bits }}-bit{% endif %}</small></td>
+            <td class="num" data-label="Group bits">{{ row.group_bits }}</td>
+            <td data-label="Anomalous" class="col-l {{ 'ok' if not row.anomalous }}">{{ "yes" if row.anomalous else "no" }}</td>
+            <td data-label="Supersingular" class="col-l {{ 'ok' if not row.supersingular }}">{{ "yes" if row.supersingular else "no" }}</td>
+            <td class="num col-l" data-label="Embedding degree">{% if row.embedding_degree %}{{ row.embedding_degree }}{% else %}&gt; 2<sup>20</sup>{% endif %}</td>
+            <td data-label="Subfield" class="col-l {{ 'ok' if not row.weil_descent_subfield }}">{{ "yes" if row.weil_descent_subfield else "no" }}</td>
+            <td class="col-s ok" data-label="Non-generic escape">none found</td>
+            <td class="num best" data-label="Best known attack">rho, {{ challenge.estimated_operations_log2|pow2(2) }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+      <p class="table-note">"no" in a column means the escape does not apply; the embedding degree column means no <var>k</var> ≤ {{ "{:,}".format(audit_max_k) }} sends <var>q<sup>k</sup></var> to 1 modulo <var>n</var>. The binary fields have prime extension degree, so GF(2) is the only subfield and Weil descent has no target. Expected operations are Certicom's published estimates, which already include the negation and Frobenius savings; this project's own walks are measured against them on each <a href="/status">challenge page</a>.</p>
+      <p>The conclusion is the uninteresting one, and it is worth stating plainly because the interesting claim would be the opposite: on every curve in this collection, the best known attack in December 2026 is the same square-root search that solved ECC2-109 in 2004.</p>
+    </section>
+
+    <section id="walk">
+      <h2>The ECC2K-130 walk</h2>
+      <p>ECC2K-130 is the curve <var>y</var>² + <var>x</var><var>y</var> = <var>x</var>³ + 1 over GF(2<sup>131</sup>), with 4<var>n</var> points and <var>n</var> ≈ 2<sup>129</sup> prime. The GPU worker uses the walk from Bailey et al.'s <cite>Breaking ECC2K-130</cite>:</p>
+      <p class="formula"><var>R</var>′ = <var>R</var> + σ<sup><var>j</var></sup>(<var>R</var>), &nbsp; <var>j</var> = 3 + (HW(<var>x</var>)/2 mod 8)</p>
+      <p>Here HW(<var>x</var>) is the Hamming weight of the x-coordinate written in a normal basis, so <var>j</var> runs from 3 to 10. In that basis σ only permutes the bits of <var>x</var>, and negation leaves <var>x</var> alone, so all 262 points of a class have the same weight and take the same step. The walk is therefore well defined on classes without ever computing a canonical representative inside the loop. That is where the √262 saving comes from, at the cost of one Frobenius map per step.</p>
+      <ul class="plain">
+        <li><strong>Start points.</strong> A walk starts at <var>Q</var> plus a sum of σ<sup><var>i</var></sup>(<var>G</var>) chosen by 128 pseudo-random bits of its 64-bit seed. The seed packs a 16-bit run ID, a 32-bit lane number and a 16-bit restart counter.</li>
+        <li><strong>No coefficients on the GPU.</strong> σ acts on the subgroup as multiplication by a fixed scalar <var>s</var>, so each step multiplies the point's logarithm by 1 + <var>s</var><sup><var>j</var></sup>. The GPU carries nothing but the point. When two seeds reach the same distinguished point, the server replays both walks, counts how often each <var>j</var> was taken, and solves for <var>d</var>.</li>
+        <li><strong>Distinguished points.</strong> A point is distinguished when HW(<var>x</var>) ≤ 32, about one point in 2<sup>28.41</sup>. The worker uploads 32 bytes: the seed, and <var>x</var> replaced by the smallest of its 131 Frobenius conjugates so that every member of a class gives the same key.</li>
+        <li><strong>No cycle detection.</strong> A lane that walks 2<sup>32</sup> steps, about twelve average trails, without reaching a distinguished point restarts from a new seed. That cuts about 0.0006% of honest trails.</li>
+      </ul>
+    </section>
+
+    <section id="estimate">
+      <h2>Estimating work done</h2>
+      <p>The server never sees individual steps, only distinguished points. But every step has the same chance <var>p</var> of landing on one, so <var>D</var> stored points stand for about <var>D</var>/<var>p</var> steps. The site reports work this way, as a power of two.</p>
+      <h3>The distinguishing probability</h3>
+      <p>On the ECC2K-130 walk, a point is distinguished when its normal-basis x-coordinate has Hamming weight 32 or less. For points in the subgroup that weight is always even, so the x-coordinates are spread over the 2<sup>130</sup> even-weight 131-bit strings, and</p>
+      <p class="formula"><var>p</var> = ( C(131, 0) + C(131, 2) + … + C(131, 32) ) / 2<sup>130</sup> ≈ 2<sup>−28.41</sup></p>
+      <p>so each stored point stands for about 2<sup>28.41</sup> ≈ 356 million steps. On the all-curve walk a point is distinguished when <var>t</var> chosen bits of a SHA-256 hash of the point are zero, so <var>p</var> = 2<sup>−<var>t</var></sup>; <var>t</var> is set per curve and recorded with every batch.</p>
+      <h3>Work and odds</h3>
+      <p>With <var>k</var> = <var>D</var>/<var>p</var> steps done and an expected <var>E</var>, the share of expected work is <var>k</var>/<var>E</var>, and the chance that rho would have produced a collision by now is</p>
+      <p class="formula"><var>P</var>(<var>k</var>) ≈ 1 − exp(−(π/4)·(<var>k</var>/<var>E</var>)²)</p>
+      <div class="table-wrap" tabindex="0"><table class="odds digest">
+        <thead><tr><th>Work done</th><th class="num">Share of <var>E</var></th><th class="num">Chance of a collision</th></tr></thead>
+        <tbody>
+          <tr><td>2<sup>57.5</sup></td><td class="num">10%</td><td class="num">0.8%</td></tr>
+          <tr><td>2<sup>59.8</sup></td><td class="num">50%</td><td class="num">18%</td></tr>
+          <tr><td>2<sup>60.8</sup> = <var>E</var></td><td class="num">100%</td><td class="num">54%</td></tr>
+          <tr><td>2<sup>61.6</sup></td><td class="num">171%</td><td class="num">90%</td></tr>
+          <tr><td>2<sup>62.1</sup></td><td class="num">242%</td><td class="num">99%</td></tr>
+        </tbody>
+      </table></div>
+      <p class="table-note">For the ECC2K-130 walk, <var>E</var> = 2<sup>60.81</sup>. The expected work is close to the median, since half of all searches finish within 94% of it. It is not a deadline: about one search in ten needs 1.7 times as much.</p>
+      {% if flagship and flagship.estimated_work_log2 is not none %}
+      <div class="callout">
+        <p><strong>Today, for ECC2K-130.</strong> {{ "{:,}".format((k130_row.received_points or 0) + (k130_row.historical_points or 0)) }} stored points, including the earlier private run's, at 2<sup>28.41</sup> steps each come to about {{ flagship.estimated_work_log2|pow2(2) }} steps, {{ flagship.expected_work_percent|percent }} of 2<sup>60.81</sup>. A collision would have turned up by now with probability {{ flagship.estimated_completion_probability_percent|percent }}. Live figures are on the <a href="/status">status page</a>.</p>
+      </div>
+      {% endif %}
+      <h3>What the estimate assumes</h3>
+      <ul class="plain">
+        <li>Points come from honest walks. Sampled replays and per-point checks make cheating expensive, but a stored point is not a proof of the steps behind it.</li>
+        <li>The walk is close to random. Practical walks, with a fixed set of jumps chosen by a few bits of the point, need slightly more steps than a truly random function, so the odds shown are a little optimistic.</li>
+        <li>Only steps that end at a stored point count. A large GPU keeps hundreds of thousands of walks going, each a few hundred million steps from its next report, so the figure lags the hardware. Steps in walks abandoned before they report are never counted, and could not have produced a detectable collision either.</li>
+        <li>Separate walks on the same curve, such as the GPU walk and the all-curve walk on ECC2K-130, cannot collide with each other. Their work adds, and their odds combine as independent searches.</li>
+      </ul>
+    </section>
+
+    <section id="kernels">
+      <h2>Inside the kernels</h2>
+      <p>Across the whole search the GPU client performs the same step about 2<sup>61</sup> times, so the work is all in making that step short. Each step costs five field multiplications, one squaring, a Frobenius map, a Hamming weight, and a sixteenth of an inversion. The techniques below come from the client's source, vendored at a pinned commit in <code>vendor/cryptanalysis/ecc2k130</code>, and the figures from its comments and benchmarks.</p>
+      <figure class="diagram" tabindex="0">
+        <svg class="wide" viewBox="0 0 640 190" role="img" aria-label="One launch per thread: a forward pass over 16 walks, one shared inversion, then a reverse pass over the same 16 walks.">
+          <defs><marker id="arrow2" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="arrowhead" d="M0 0 8 4 0 8z"/></marker></defs>
+          <rect class="cell" x="8" y="30" width="236" height="150" rx="8"/>
+          <rect class="cell on" x="276" y="66" width="92" height="78" rx="8"/>
+          <rect class="cell" x="400" y="30" width="232" height="150" rx="8"/>
+          <text class="accent" x="22" y="22">Forward pass, 16 walks</text>
+          <text class="accent" x="414" y="22">Reverse pass, 16 walks</text>
+          <text x="22" y="58">weight: popcount of x</text>
+          <text x="22" y="82">distinguished? report it</text>
+          <text x="22" y="106">σʲ(R): permutation network</text>
+          <text x="22" y="130">Dᵢ = x + σʲ(x)</text>
+          <text x="22" y="154">prefix product of the Dᵢ</text>
+          <text x="292" y="98">one</text>
+          <text x="292" y="118">inverse</text>
+          <text x="414" y="58">λᵢ from the inverse</text>
+          <text x="414" y="82">and the stored prefix</text>
+          <text x="414" y="110">x′ = λ² + λ + Dᵢ</text>
+          <text x="414" y="134">y′ = λ(x + x′) + x′ + y</text>
+          <text x="414" y="158">peel Dᵢ off the inverse</text>
+          <line class="walk" x1="244" y1="105" x2="272" y2="105" marker-end="url(#arrow2)"/>
+          <line class="walk" x1="368" y1="105" x2="396" y2="105" marker-end="url(#arrow2)"/>
+        </svg>
+        <figcaption>One step for one thread. Each thread runs 16 walks, so the inversion, the expensive part of an affine addition, is paid once for sixteen additions.</figcaption>
+      </figure>
+
+      <div class="techniques">
+        <div class="technique">
+          <h3>Two bases, each where it is cheap</h3>
+          <p>In a normal basis, squaring and σ<sup><var>j</var></sup> are fixed bit permutations and the Hamming weight is a popcount, but multiplication is awkward. In a polynomial basis, multiplication is an ordinary carry-less product. The kernel keeps <var>x</var> and <var>y</var> in a polynomial basis (powers of β<sub>1</sub> modulo its 19-term minimal polynomial) and converts to the normal basis each step for the weight and the Frobenius map. The conversions are generated linear maps written as log-depth shift, mask and XOR stages, and the unreduced 261-bit product converts straight to the normal basis with no separate reduction.</p>
+          <span class="src">packedtransform131.h · packedgeneratedproduct131.h</span>
+        </div>
+        <div class="technique">
+          <span class="gain">1.8× on L4 and L40S</span>
+          <h3>Carry-less multiply on the FP64 pipe</h3>
+          <p>On sm_80 and newer, each 64 × 64-bit carry-less product is two inline PTX <code>clmad.lo.u64</code> / <code>clmad.hi.u64</code> instructions. One level of Karatsuba gives the 128 × 128-bit core in six of them, and the remaining three bits are handled with masked shifts. A clmad is dearer than the roughly 22 logic operations it replaces, but it runs on the FP64 pipe: Nsight puts the integer pipe at 87.3% and the FP64 pipe at 51.4%, so moving work across pays. The same reasoning turns squaring's bit spread into <code>clmad.lo(x, x)</code>. Measured against the software product, the clmad build is 1.811× faster on an L40S and 1.881× on an L4.</p>
+          <span class="src">packed131.h</span>
+        </div>
+        <div class="technique">
+          <h3>A software product from integer multiplies</h3>
+          <p>Turing GPUs have no carry-less multiplier. There, a 32 × 32-bit carry-less product splits each operand into four "holed" parts, with every fourth bit kept (masks such as <code>0x11111111</code>), and multiplies them as integers: no column can collect enough carries to reach the next kept bit, so 16 integer multiplies and some masking give the exact result. Karatsuba builds 64- and 128-bit products from those.</p>
+          <span class="src">packed131.h · clmul32, clmul64, clmul128</span>
+        </div>
+        <div class="technique">
+          <h3>Frobenius as a permutation network</h3>
+          <p>σ<sup><var>j</var></sup> is applied with a generated network of 56 masked swap stages, each <code>t = ((v &gt;&gt; s) ^ v) &amp; mask; v ^= t ^ (t &lt;&lt; s)</code> with <var>s</var> in 1, 2, 4, 8, 16, plus whole-word exchanges. There is one column of masks per <var>j</var> from 3 to 10. Each block copies those 448 mask words into shared memory, and a paired network applies one mask load to <var>x</var> and <var>y</var> together.</p>
+          <span class="src">packedsigma131.h</span>
+        </div>
+        <div class="technique">
+          <h3>Sixteen walks per inversion</h3>
+          <p>Adding two affine points needs an inversion, which costs as much as several multiplications. Montgomery's trick inverts the product of sixteen denominators once and recovers each one's inverse from it, for about three extra multiplications per walk. With slope λ<sub><var>i</var></sub> = <var>E</var><sub><var>i</var></sub>/<var>D</var><sub><var>i</var></sub>, where <var>D</var><sub><var>i</var></sub> = <var>x</var> + σ<sup><var>j</var></sup>(<var>x</var>) and <var>E</var><sub><var>i</var></sub> = <var>y</var> + σ<sup><var>j</var></sup>(<var>y</var>), the kernel's weighted variant stores <var>E</var><sub><var>i</var></sub> · ∏<sub><var>k</var>&lt;<var>i</var></sub> <var>D</var><sub><var>k</var></sub> on the way forward, so the reverse pass gets each slope λ<sub><var>i</var></sub> in one product.</p>
+          <span class="src">packedkernels.cuh · kernel.h (ECC_BATCH = 16)</span>
+        </div>
+        <div class="technique">
+          <h3>An inversion in eight multiplications</h3>
+          <p>The shared inversion uses Itoh–Tsujii: <var>a</var><sup>−1</sup> = (<var>a</var><sup>2<sup>130</sup> − 1</sup>)², built along the chain 1, 2, 4, 8, 16, 32, 64, 65, 130 with eight multiplications. The raising to 2<sup><var>k</var></sup> between them would be <var>k</var> squarings, but in the normal basis it is σ<sup><var>k</var></sup>, a single permutation, so it reuses the same networks with masks for <var>k</var> = 16, 32 and 65 in constant memory.</p>
+          <span class="src">packed131.h · inv131</span>
+        </div>
+        <div class="technique">
+          <h3>Seventeen bytes per field element</h3>
+          <p>A 131-bit element would take five 32-bit words. The compact state stores it as a 16-byte record, loaded and stored as one <code>uint4</code>, and a separate byte holding the top three bits, laid out thread by thread so a warp's accesses coalesce. Each 256-thread tile and walk slot takes 4,352 bytes. Spare bits in the denominator's top byte carry <var>j</var> − 3, so the reverse pass does not recompute it.</p>
+          <span class="src">packedcompactstate.cuh</span>
+        </div>
+        <div class="technique">
+          <h3>Keeping the working set in L2</h3>
+          <p><var>x</var>, <var>y</var>, the prefix chain and the denominators share one allocation, so a single <code>cudaAccessPolicyWindow</code> can mark it persisting in L2, an 80 MiB window on an RTX PRO 6000. The 128 precomputed σ<sup><var>i</var></sup>(<var>G</var>) used for start points, and <var>Q</var>, sit in constant memory.</p>
+          <span class="src">ec2k_gpu.cu</span>
+        </div>
+        <div class="technique">
+          <h3>Registers, occupancy and code size</h3>
+          <p>The campaign preset launches 256-thread blocks with <code>__launch_bounds__(256, 2)</code>, two per SM, sized from the occupancy API. Field values pass by value so they stay in registers, the large routines are <code>__noinline__</code> so only one copy of each is in the instruction stream, and the slot loops stay rolled. Weights use <code>__popc</code>; the compiler already turns the XOR-and-mask chains into three-input <code>LOP3</code> instructions.</p>
+          <span class="src">kernel.h · Makefile (WALK=sigma) · packed131.h</span>
+        </div>
+        <div class="technique">
+          <h3>Reporting without divergence</h3>
+          <p>A lane that reaches a distinguished point claims a slot in a 2<sup>18</sup>-entry buffer with one <code>atomicAdd</code>, writes its record and is marked dead. It keeps doing the same arithmetic as its warp until the next launch reseeds it, so a report never splits a warp's control flow.</p>
+          <span class="src">packedkernels.cuh</span>
+        </div>
+        <div class="technique">
+          <h3>Losing at most a minute</h3>
+          <p>Every 60 seconds, and on <code>SIGTERM</code>, the client fsyncs its points, writes the walk state to a temporary file, fsyncs it, renames it into place and fsyncs the directory. A preempted cloud GPU resumes where it stopped. A separate health mode walks with a distinguishing weight of 42, so reports come often, and checks every report against the curve. A single flipped bit leaves the rest of the trail off the curve, so a faulty GPU is caught quickly.</p>
+          <span class="src">ec2k_gpu.cu · healthcheck.h</span>
+        </div>
+      </div>
+      <p>For scale, the source records a tuned build of this walk at about 15.4 billion steps a second on one RTX PRO 6000. At that rate the expected 2<sup>60.8</sup> steps is about four GPU-years.</p>
+
+      <h3>The all-curve engine</h3>
+      <p>Every other challenge, and every CPU, macOS and Windows worker, uses a separate portable engine that puts correctness first. It walks a 32-way adding walk in affine coordinates with up to 359-bit fields in twelve 32-bit limbs, picks the jump and tests for a distinguished point from one SHA-256 of the point, and carries the coefficients <var>a</var> and <var>b</var> so every report can be checked on its own. Each step does a full point addition with its own inversion, using bit-serial modular multiplication and an extended Euclidean inverse. It builds for CUDA, for CPUs with OpenMP, and for Metal, where the shader is compiled at run time and each command buffer runs at most 16 steps to stay under the macOS GPU watchdog.</p>
+      <p>That leaves a lot on the table, and most of it is described above: batched inversion, Montgomery or Karatsuba multiplication, carry-less instructions for the binary curves, and the negation and Frobenius maps. Each is a self-contained place to <a href="/docs/contributing">contribute</a>.</p>
+    </section>
+
+    <section id="checks">
+      <h2>Checking the work</h2>
+      <p>A distributed search has to assume some workers are faulty or dishonest.</p>
+      <ul class="plain">
+        <li><strong>ECC2K-130 points</strong> are checked for shape on upload: the seed must belong to the run, and <var>x</var> must be under 2<sup>131</sup> with even weight of at most 32. The first batch of every run, and 1 in 128 later batches, is sent to an audit pool that replays one record from its seed on an independent reference implementation of the walk and compares the 32 bytes exactly.</li>
+        <li><strong>All-curve points</strong> are each checked: the point is on the curve, it is distinguished, <var>R</var> = <var>a</var><var>G</var> + <var>b</var><var>Q</var> holds, and <var>b</var> matches the walk's start. Workers run the same checks before uploading.</li>
+        <li><strong>A failed check</strong> suspends the run, revokes its key and removes its points from collision search.</li>
+        <li><strong>A collision</strong> is recomputed from both walks, the scalar is solved, and the reference code checks <var>d</var><var>G</var> = <var>Q</var> before anything is announced.</li>
+      </ul>
+    </section>
+
+    <section id="reading">
+      <h2>Further reading</h2>
+      <h3>Generic algorithms</h3>
+      <ul class="refs">
+        <li>D. Shanks, <cite>Class number, a theory of factorization, and genera</cite>, 1971. Baby-step giant-step.</li>
+        <li>S. Pohlig and M. Hellman, <cite>An improved algorithm for computing logarithms over GF(p)</cite>, IEEE Transactions on Information Theory, 1978.</li>
+        <li>J. M. Pollard, <cite>Monte Carlo methods for index computation (mod p)</cite>, Mathematics of Computation, 1978. The original rho method.</li>
+        <li>V. Shoup, <cite>Lower bounds for discrete logarithms and related problems</cite>, Eurocrypt 1997. The Ω(√p) generic bound.</li>
+        <li>P. C. van Oorschot and M. J. Wiener, <cite>Parallel collision search with cryptanalytic applications</cite>, Journal of Cryptology, 1999. Distinguished points and linear speedup.</li>
+        <li>E. Teske, <cite>On random walks for Pollard's rho method</cite>, Mathematics of Computation, 2001. Why adding walks with about 20 classes behave close to random.</li>
+        <li>J. M. Pollard, <cite>Kangaroos, Monopoly and discrete logarithms</cite>, Journal of Cryptology, 2000; S. Galbraith, J. M. Pollard and R. Ruprai, <cite>Computing discrete logarithms in an interval</cite>, Mathematics of Computation, 2013.</li>
+        <li>D. J. Bernstein, T. Lange and P. Schwabe, <cite>On the correct use of the negation map in the Pollard rho method</cite>, PKC 2011. Fruitless cycles and how to escape them.</li>
+        <li>D. V. Bailey et al., <cite>Breaking ECC2K-130</cite>, IACR ePrint 2009/541. The Frobenius walk, normal-basis arithmetic and bitsliced kernels this worker builds on.</li>
+      </ul>
+      <h3>Index calculus and descent</h3>
+      <ul class="refs">
+        <li>I. Semaev, <cite>Summation polynomials and the discrete logarithm problem on elliptic curves</cite>, IACR ePrint 2004/031.</li>
+        <li>P. Gaudry, <cite>Index calculus for abelian varieties of small dimension and the elliptic curve discrete logarithm problem</cite>, Journal of Symbolic Computation, 2009.</li>
+        <li>C. Diem, <cite>On the discrete logarithm problem in elliptic curves</cite>, Compositio Mathematica, 2011.</li>
+        <li>P. Gaudry, F. Hess and N. P. Smart, <cite>Constructive and destructive facets of Weil descent on elliptic curves</cite>, Journal of Cryptology, 2002.</li>
+        <li>A. Menezes and M. Qu, <cite>Analysis of the Weil descent attack of Gaudry, Hess and Smart</cite>, CT-RSA 2001. Why prime extension degrees are safe from it.</li>
+        <li>J.-C. Faugère, L. Perret, C. Petit and G. Renault, <cite>Improving the complexity of index calculus algorithms in elliptic curves over binary fields</cite>, Eurocrypt 2012; C. Petit and J.-J. Quisquater, <cite>On polynomial systems arising from a Weil descent</cite>, Asiacrypt 2012.</li>
+        <li>M.-D. Huang, M. Kosters and S. L. Yeo, <cite>Last fall degree, HFE, and Weil descent attacks on ECDLP</cite>, Crypto 2015. Why the first-fall-degree assumption behind the binary-field claims does not hold.</li>
+      </ul>
+      <h3>Transfers and quantum</h3>
+      <ul class="refs">
+        <li>A. Menezes, T. Okamoto and S. Vanstone, <cite>Reducing elliptic curve logarithms to logarithms in a finite field</cite>, IEEE Transactions on Information Theory, 1993; G. Frey and H.-G. Rück, <cite>A remark concerning m-divisibility and the discrete logarithm in the divisor class group of curves</cite>, Mathematics of Computation, 1994.</li>
+        <li>N. P. Smart, <cite>The discrete logarithm problem on elliptic curves of trace one</cite>, Journal of Cryptology, 1999; T. Satoh and K. Araki, 1998; I. Semaev, Mathematics of Computation, 1998.</li>
+        <li>P. W. Shor, <cite>Algorithms for quantum computation: discrete logarithms and factoring</cite>, FOCS 1994; M. Roetteler, M. Naehrig, K. Svore and K. Lauter, <cite>Quantum resource estimates for computing elliptic curve discrete logarithms</cite>, Asiacrypt 2017.</li>
+      </ul>
+      <h3>Claimed in December 2026, unverified</h3>
+      <ul class="refs">
+        <li>K. Zhang, <cite>Elliptic curve discrete logarithms in L[1/2] time</cite>, preprint 2612.02490, 15 December 2026. Largely AI-generated by the author's own account; not peer reviewed.</li>
+        <li>E. Kiltz, <cite>Elliptic curve discrete logarithms in L[1/2, 2] time</cite>, preprint 2612.03048, 16 December 2026. Not peer reviewed.</li>
+        <li>Akshima, R. Bacho, Y.-H. Huang, E. Kiltz, A. Nishaburi, S. Nooripoor, N. Tittelbach and E. Wiedijk, <cite><a href="https://eprint.iacr.org/2026/3187">A subexponential time algorithm for elliptic curve discrete logarithm</a></cite>, IACR ePrint 2026/3187, 3 December 2026. Submitted, not peer reviewed.</li>
+      </ul>
+      <h3>The challenges</h3>
+      <ul class="refs">
+        <li>Certicom, <cite><a href="{{ catalog_source }}">ECC Challenge, 10 November 2009 update</a></cite>. The curves, the solved list and the operation estimates.</li>
+      </ul>
+    </section>
+  </div>
+</div>
+{% endblock %}

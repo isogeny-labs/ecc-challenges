@@ -19,7 +19,7 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#fcf9f5" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#161312" media="(prefers-color-scheme: dark)">
-  {% set page_description %}{% block description %}A distributed Pollard rho search on the 24 Certicom ECC challenges. Run a worker on a CPU or GPU and upload distinguished points.{% endblock %}{% endset %}
+  {% set page_description %}{% block description %}A distributed search for discrete logarithms on the 24 Certicom ECC challenges. Run a worker on a CPU or GPU and upload distinguished points.{% endblock %}{% endset %}
   <title>{% block title %}ECC Challenges{% endblock %}</title>
   <meta name="description" content="{{ page_description|trim }}">
   <meta property="og:type" content="website">
@@ -258,6 +258,14 @@
     .done{display:inline-flex;align-items:center;gap:6px;color:var(--ok);font-weight:600;white-space:nowrap}
     .done svg{width:14px;height:14px;flex:none}
     .table-note{font-size:.84rem;color:var(--faint);margin-top:10px}
+    /* Responsive table columns. A column hidden behind a sideways scroll is a
+       column nobody reads, so a table that cannot fit drops its least important
+       columns instead: .col-s from the narrowest screens, .col-m and then .col-l
+       as the screen widens. Mark the cells and the matching header, and say what
+       was dropped in a note that reappears with the columns. */
+    :is(th,td):is(.col-s,.col-m,.col-l){display:none}
+    @media (min-width:561px){:is(th,td).col-s{display:revert}}
+    @media (min-width:741px){:is(th,td):is(.col-m,.col-l){display:revert}}
     .result-values{table-layout:fixed}
     .result-values th{width:30%;white-space:normal;letter-spacing:0;text-transform:none;vertical-align:top}
     .result-values td{white-space:normal;overflow-wrap:anywhere;vertical-align:top}
@@ -453,7 +461,7 @@
     <nav class="desktop-nav" aria-label="Main">
       <a href="/"{% if request.url.path == '/' %} aria-current="page"{% endif %}>Challenges</a>
       <a href="/#how">Take part</a>
-      <a href="/pollard-rho"{% if request.url.path == '/pollard-rho' %} aria-current="page"{% endif %}>Pollard rho</a>
+      <a href="/algorithms"{% if request.url.path == '/algorithms' %} aria-current="page"{% endif %}>Algorithms</a>
       <a href="/status"{% if request.url.path == '/status' %} aria-current="page"{% endif %}>Status</a>
       <a href="/leaderboard"{% if request.url.path == '/leaderboard' %} aria-current="page"{% endif %}>Leaderboard</a>
       <a href="/docs"{% if request.url.path.startswith('/docs') %} aria-current="page"{% endif %}>Docs</a>
@@ -465,7 +473,7 @@
         <a href="/"{% if request.url.path == '/' %} aria-current="page"{% endif %}>Challenges</a>
         <a href="/#how">Take part</a>
         <a href="/docs/agents">Set up with an agent</a>
-        <a href="/pollard-rho"{% if request.url.path == '/pollard-rho' %} aria-current="page"{% endif %}>Pollard rho</a>
+        <a href="/algorithms"{% if request.url.path == '/algorithms' %} aria-current="page"{% endif %}>Algorithms</a>
         <a href="/status"{% if request.url.path == '/status' %} aria-current="page"{% endif %}>Status</a>
         <a href="/leaderboard"{% if request.url.path == '/leaderboard' %} aria-current="page"{% endif %}>Leaderboard</a>
         <a href="/docs"{% if request.url.path.startswith('/docs') %} aria-current="page"{% endif %}>Docs</a>
@@ -478,7 +486,7 @@
     <span>ECC Challenges is open source. Results count only after independent verification.</span>
     <nav aria-label="Footer">
       <a href="/install">Install a worker</a>
-      <a href="/pollard-rho">Pollard rho and the kernels</a>
+      <a href="/algorithms">ECDLP algorithms</a>
       <a href="/docs">Documentation</a>
       <a href="/docs/contributing">Contributing</a>
       <a href="/help">Help</a>

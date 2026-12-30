@@ -107,7 +107,7 @@
   {% else %}
     <p class="muted gap-top">No one is listed yet.{% if board.hidden.accounts %} {{ "{:,}".format(board.hidden.accounts) }} contributor{{ "s have" if board.hidden.accounts != 1 else " has" }} reported work without choosing to be listed.{% endif %}</p>
   {% endif %}
-  <p class="table-note">A point's worth depends on its curve and threshold, so the ranking converts points to estimated rho steps, as the <a href="/pollard-rho#estimate">work estimate</a> on the status page does. An operation on a larger curve also costs more hardware time. Work on solved challenges, suspended runs and batches that failed their checks is left out. The table updates every few minutes.</p>
+  <p class="table-note">A point's worth depends on its curve and threshold, so the ranking converts points to estimated rho steps, as the <a href="/algorithms#estimate">work estimate</a> on the status page does. An operation on a larger curve also costs more hardware time. Work on solved challenges, suspended runs and batches that failed their checks is left out. The table updates every few minutes.</p>
 </section>
 {% endif %}
 

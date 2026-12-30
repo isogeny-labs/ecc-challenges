@@ -12,6 +12,9 @@
     .challenge-status .bar.mini{width:72px}
     #status-live .alert{margin-top:10px}
     #status-live .table-note{max-width:82ch}
+    /* The digest note names the columns that the width dropped; it goes
+       away at the width where base.html brings .col-l back. */
+    @media (min-width:741px){.digest-note{display:none}}
     #verification :is(th,td){white-space:normal;min-width:7rem;padding:8px;font-size:.83rem;letter-spacing:0}
     #verification tbody th{background:none;white-space:nowrap}
     #verification thead th{vertical-align:bottom}
@@ -132,7 +135,7 @@
 {% set waiting = (open_rows|rejectattr("solved_in_2009")|list|length) - racing|length %}
 {% if racing %}
 <section class="section">
-  <div class="section-head"><h2>Progress</h2><p class="muted">Estimated work done, as a share of what each challenge's walk is expected to need. <a href="/pollard-rho#estimate">How this is estimated</a>.</p></div>
+  <div class="section-head"><h2>Progress</h2><p class="muted">Estimated work done, as a share of what each challenge's walk is expected to need. <a href="/algorithms#estimate">How this is estimated</a>.</p></div>
   <div class="progress-grid">
   {% for row in racing|sort(attribute="estimated_work_operations", reverse=true) %}
     {% set est = row.including_historical or row %}
@@ -158,7 +161,7 @@
 
 <section class="section" id="verification">
   <div class="section-head"><h2>Verification and queue health</h2><p class="muted">Individual point checks and sampled replay are different checks.</p></div>
-  <p class="table-note digest-note">This narrow screen shows the individual point checks. Open a challenge for replay, queue age and the last successful check.</p>
+  <p class="table-note digest-note">This screen is too narrow for every column. Open a challenge for replay, queue age and the last successful check.</p>
   <div class="table-wrap wide" tabindex="0"><table class="digest">
     <thead><tr><th>Challenge</th><th>Individual checks / indexed points</th><th class="col-l">Retired protocol 1: sampled / indexed batches</th><th class="col-s">Failed or quarantined batches</th><th class="col-l">Oldest awaiting processing</th><th class="col-l">Last successful check</th></tr></thead>
     <tbody>{% for row in open_rows %}{% set check = row.verification %}
@@ -178,7 +181,7 @@
     {{ names.key() }}
     <p class="muted">A point is counted once it is stored. {% if v2 %}Protocol 2 points are also checked one by one against the curve before they enter collision search; {% endif %}ECC2K-130 points from the original worker are checked by replaying sampled batches.</p>
     <p class="muted">Each distinguished point (DP) stands for the average walk length between two of them, so estimated work is points times that length. On the ECC2K-130 walk that is 2<sup>28.4</sup> at DP32, where DP32 means the x-coordinate has Hamming weight 32 or less. DP30 and DP34 runs use their own stored thresholds. The all-curve walk uses 2<sup>t</sup> for a threshold of t zero bits. The percentage compares that with the expected work of the walk being run. For ECC2K-130 that is Certicom's figure. The all-curve walk does not yet use the negation or Frobenius maps, so it expects √2 times Certicom's figure on most curves and √(2m) times on Koblitz curves over GF(2<sup>m</sup>). ECC2K-130's figures include the points imported from the earlier private run: they walk the same function and count toward the same collision. It is an estimate from point counts, not a count of verified steps.</p>
-    <p class="muted">Rho is a random search, so 100% is not a finish line: a collision can arrive earlier or later. "Collision odds" is the probability that one would have appeared by now, 1 − e<sup>−π/4·x²</sup> for work fraction x (<a href="/pollard-rho#estimate">details</a>). Points per hour is averaged over the last {{ snapshot.rate_window_hours if snapshot else 24 }} hours because workers upload in large batches.</p>
+    <p class="muted">Rho is a random search, so 100% is not a finish line: a collision can arrive earlier or later. "Collision odds" is the probability that one would have appeared by now, 1 − e<sup>−π/4·x²</sup> for work fraction x (<a href="/algorithms#estimate">details</a>). Points per hour is averaged over the last {{ snapshot.rate_window_hours if snapshot else 24 }} hours because workers upload in large batches.</p>
     {% if imported %}
     <p class="muted">Point totals include {{ "{:,}".format(imported) }} distinct DP32 points from the earlier private ECC2K-130 run{% if snapshot.historical_imported_at %}, last loaded {{ snapshot.historical_imported_at[:10] }}{% endif %}. Every new public point is matched against them. Runs and queue depth count this gateway only.</p>
     {% else %}
