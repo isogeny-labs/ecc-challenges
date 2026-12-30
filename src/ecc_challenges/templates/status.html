@@ -15,6 +15,8 @@
     #verification :is(th,td){white-space:normal;min-width:7rem;padding:8px;font-size:.83rem;letter-spacing:0}
     #verification tbody th{background:none;white-space:nowrap}
     #verification thead th{vertical-align:bottom}
+    /* The note describes the narrow layout, so it only belongs there. */
+    .digest-note{display:none}
     .progress-card{border:0;border-radius:0}
     .progress-card .top{flex-wrap:wrap;row-gap:4px}
     @media (max-width:960px){
@@ -29,6 +31,10 @@
       #status-totals .stat+.stat{border:0;border-left:1px solid var(--line)}
     }
     @media (max-width:740px){
+      /* .col-l is gone from here down (base.html), so the columns that remain
+         need a smaller floor than the six-column desktop layout asked for. */
+      #verification :is(th,td){min-width:5.5rem}
+      .digest-note{display:block}
       .challenge-status tr{grid-template-columns:2rem 1fr 1fr 1.35fr}
       .challenge-status .identity{grid-column:1/4;grid-row:1}
       .challenge-status .row-status{grid-column:4;grid-row:1;text-align:right}
