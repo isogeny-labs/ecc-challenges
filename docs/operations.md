@@ -207,6 +207,30 @@ accelerator DNS name, and remove conflicting Squarespace defaults. Verify
 `/health`, login and the dashboard through ordinary DNS from outside AWS. The
 addresses stay stable across ALB changes.
 
+### Confirming the deployment is not behind main
+
+A merge changes nothing on its own. CI builds the web image (`images` in
+`ci.yml`) but never pushes it, and that workflow's `deploy` job is
+`scripts/check_deploy.sh`, a static check of the worker manifests; the release
+is the operator running `publish_images.py` and `deploy_service.py --apply`
+above. So `main` can move while the site stays where it was, and nothing says
+so. `/algorithms` 404ed in production for hours after it merged, on a
+deployment that also predated `/sitemap.xml` and the whole `/install` page.
+
+    python3 scripts/check_live_site.py            # or --json for a receipt
+
+For every public path this checkout serves, it asks the live origin for the
+same path and compares the outcome: a page served here and missing there, a
+redirect the live origin does not honour, a page dropped here and still served
+there. It compares outcomes, never bodies -- the live pages carry live
+figures. Exit 0 means the deployment serves every page this commit serves,
+1 means it is behind, and 2 means the origin could not be reached, which is
+not a drift verdict. A clean run does not prove the two are the same build;
+only an image digest does.
+
+Run it after a deploy, and before concluding that a page is missing because of
+a code problem rather than because it was never released.
+
 ## 4. Watch and respond
 
 - Watch ALB 5xx, ECS target health, WAF blocks, S3 errors, RDS CPU/IOPS and
