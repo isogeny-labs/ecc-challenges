@@ -27,7 +27,9 @@ option(ECC_ENABLE_OPENMP "Use OpenMP for the CPU backend if available"
 option(ECC_ENABLE_METAL "Build the Metal backend (macOS only)" ${APPLE})
 set(ECC_ENABLE_CUDA AUTO CACHE STRING "Build the CUDA engine: ON, OFF or AUTO")
 if(CMAKE_VERSION VERSION_LESS 3.24)
-  set(_ecc_cuda_default "75;80;86;89;90")
+  # sm_75 (Turing) through sm_120 (Blackwell consumer); newer CMake defaults
+  # to native. Compile-checked for 75/80/86/87/88/89/90/100/103/107/110/120/121.
+  set(_ecc_cuda_default "75;80;86;89;90;100;120")
 else()
   set(_ecc_cuda_default native)
 endif()
