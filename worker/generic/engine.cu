@@ -66,13 +66,17 @@ std::string fast_metal_source(bool soft_mul32 = false);
 #endif
 
 #ifdef __CUDACC__
-// 255-register builds leave an SM with only two 128-thread blocks (12.5%
-// occupancy); capping at six blocks per SM trades a few local-memory spills
-// for ~3x the resident lanes, which wins on a latency-bound walk.
+// Optional occupancy cap: 255-register builds leave an SM with only two
+// 128-thread blocks. ECC_WALK_MIN_BLOCKS=6 costs ~10KB of spills per thread
+// (slower: 13.7 -> 10.8 Msteps/s on sm_120); 0 keeps the compiler's choice.
 #ifndef ECC_WALK_MIN_BLOCKS
-#define ECC_WALK_MIN_BLOCKS 6
+#define ECC_WALK_MIN_BLOCKS 3
 #endif
+#if ECC_WALK_MIN_BLOCKS > 0
 __global__ void __launch_bounds__(128, ECC_WALK_MIN_BLOCKS)
+#else
+__global__ void
+#endif
 walk_kernel(const Job* job, State* states, int* errors) {
     const std::uint32_t index = blockIdx.x * blockDim.x + threadIdx.x;
     if (index < job->lanes)
