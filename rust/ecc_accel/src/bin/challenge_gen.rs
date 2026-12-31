@@ -136,20 +136,115 @@ fn mul_small(a: &U512, s: u64) -> U512 {
     out
 }
 
-/// Modular multiplication by shift-and-add (factoring only; not constant-time).
+// ============================================================================
+// Generic Montgomery context for any odd modulus (no primality requirement)
+// ============================================================================
+
+struct MontCtx {
+    n: U512,
+    limbs: usize,
+    n0_inv: u64,
+    r_one: U512, // R mod n
+    r2: U512,    // R^2 mod n
+}
+
+impl MontCtx {
+    fn new(n: U512) -> Option<Self> {
+        let bits = n.bit_len();
+        if !(3..=511).contains(&bits) || is_even(&n) {
+            return None;
+        }
+        let limbs = bits.div_ceil(64);
+        let mut inv = 1u64;
+        for _ in 0..6 {
+            inv = inv.wrapping_mul(2u64.wrapping_sub(n.0[0].wrapping_mul(inv)));
+        }
+        let n0_inv = inv.wrapping_neg();
+        let mut r_one = U512::ONE;
+        for _ in 0..(64 * limbs) {
+            r_one = r_one.add_mod(&r_one, &n);
+        }
+        let mut r2 = r_one;
+        for _ in 0..(64 * limbs) {
+            r2 = r2.add_mod(&r2, &n);
+        }
+        Some(Self { n, limbs, n0_inv, r_one, r2 })
+    }
+    #[inline]
+    fn to_mont(&self, x: &U512) -> U512 {
+        self.mul(x, &self.r2)
+    }
+    #[inline]
+    fn from_mont(&self, x: &U512) -> U512 {
+        self.mul(x, &U512::ONE)
+    }
+    /// CIOS Montgomery multiplication (same shape as FpCtx::mul).
+    #[inline]
+    fn mul(&self, a: &U512, b: &U512) -> U512 {
+        let l = self.limbs;
+        let mut t = [0u64; 10];
+        for i in 0..l {
+            let ai = a.0[i] as u128;
+            let mut carry = 0u128;
+            for j in 0..l {
+                let prod = ai * (b.0[j] as u128) + (t[j] as u128) + carry;
+                t[j] = prod as u64;
+                carry = prod >> 64;
+            }
+            let sum = (t[l] as u128) + carry;
+            t[l] = sum as u64;
+            t[l + 1] = (sum >> 64) as u64;
+            let m = t[0].wrapping_mul(self.n0_inv) as u128;
+            let mut carry2 = ((t[0] as u128) + m * (self.n.0[0] as u128)) >> 64;
+            for j in 1..l {
+                let prod = m * (self.n.0[j] as u128) + (t[j] as u128) + carry2;
+                t[j - 1] = prod as u64;
+                carry2 = prod >> 64;
+            }
+            let sum2 = (t[l] as u128) + carry2;
+            t[l - 1] = sum2 as u64;
+            t[l] = ((sum2 >> 64) as u64) + t[l + 1];
+            t[l + 1] = 0;
+        }
+        let mut out = U512::ZERO;
+        out.0[..l].copy_from_slice(&t[..l]);
+        if t[l] != 0 || out >= self.n {
+            out.sub_raw(&self.n).0
+        } else {
+            out
+        }
+    }
+    #[inline]
+    fn sqr(&self, a: &U512) -> U512 {
+        self.mul(a, a)
+    }
+    fn pow(&self, base_mont: &U512, exp: &U512) -> U512 {
+        let bits = exp.bit_len();
+        if bits == 0 {
+            return self.r_one;
+        }
+        let mut acc = *base_mont;
+        for bit in (0..bits - 1).rev() {
+            acc = self.sqr(&acc);
+            if exp.bit(bit) {
+                acc = self.mul(&acc, base_mont);
+            }
+        }
+        acc
+    }
+    /// Modular power in canonical form: base^exp mod n.
+    fn pow_canonical(&self, base: &U512, exp: &U512) -> U512 {
+        self.from_mont(&self.pow(&self.to_mont(base), exp))
+    }
+}
+
+/// Modular multiplication; Montgomery CIOS above 64 bits.
 fn mul_mod(a: &U512, b: &U512, m: &U512) -> U512 {
     if m.bit_len() <= 64 {
         return u(mul_mod64(a.0[0], b.0[0], m.0[0]));
     }
-    let mut acc = U512::ZERO;
-    let mut cur = a.rem_general(m);
-    for i in 0..b.bit_len() {
-        if b.bit(i) {
-            acc = acc.add_mod(&cur, m);
-        }
-        cur = cur.add_mod(&cur, m);
-    }
-    acc
+    let ctx = MontCtx::new(*m).expect("odd modulus in range");
+    ctx.from_mont(&ctx.mul(&ctx.to_mont(a), &ctx.to_mont(b)))
 }
 
 #[inline]
@@ -161,16 +256,7 @@ fn pow_mod(base: U512, exp: &U512, m: &U512) -> U512 {
     if m.bit_len() <= 64 {
         return u(pow_mod64(base.0[0] % m.0[0], exp, m.0[0]));
     }
-    let mut base = base.rem_general(m);
-    let mut acc = U512::ONE;
-    for i in (0..exp.bit_len()).rev() {
-        acc = mul_mod(&acc, &acc, m);
-        if exp.bit(i) {
-            acc = mul_mod(&acc, &base, m);
-        }
-    }
-    let _ = &mut base;
-    acc
+    MontCtx::new(*m).expect("odd modulus in range").pow_canonical(&base, exp)
 }
 
 fn pow_mod64(base: u64, exp: &U512, m: u64) -> u64 {
@@ -411,15 +497,17 @@ fn pollard_rho(n: &U512, rng: &mut Rng) -> U512 {
     if n.bit_len() <= 64 {
         return u(pollard_rho64(n.0[0], rng));
     }
+    // Work in the Montgomery domain: gcd((x-y)*R, n) == gcd(x-y, n).
+    let ctx = MontCtx::new(*n).expect("odd modulus in range");
     loop {
-        let mut x = rng.below(&n.sub_raw(&u(3)).0).add_mod(&u(2), n);
+        let mut x = ctx.to_mont(&rng.below(&n.sub_raw(&u(3)).0).add_mod(&u(2), n));
         let mut y = x;
-        let c = rng.below(&n.sub_raw(&U512::ONE).0).add_mod(&U512::ONE, n);
+        let c = ctx.to_mont(&rng.below(&n.sub_raw(&U512::ONE).0).add_mod(&U512::ONE, n));
         let mut d = U512::ONE;
-        for _ in 0..(1u32 << 22) {
-            x = mul_mod(&x, &x, n).add_mod(&c, n);
-            y = mul_mod(&y, &y, n).add_mod(&c, n);
-            y = mul_mod(&y, &y, n).add_mod(&c, n);
+        for _ in 0..(1u32 << 20) {
+            x = ctx.sqr(&x).add_mod(&c, n);
+            y = ctx.sqr(&y).add_mod(&c, n);
+            y = ctx.sqr(&y).add_mod(&c, n);
             let diff = if x >= y { x.sub_raw(&y).0 } else { y.sub_raw(&x).0 };
             d = gcd(&diff, n);
             if d != U512::ONE {
@@ -486,28 +574,55 @@ fn factor(n: &U512, rng: &mut Rng) -> Vec<U512> {
 }
 
 // ============================================================================
-// Koblitz group order via the Lucas trace recursion (m <= 120 fits i128)
+// Koblitz group order via the Lucas trace recursion, arbitrary degree
 // ============================================================================
 
+/// Signed integer as (magnitude, is_negative).
+type Signed = (U512, bool);
+
+fn signed_add(x: Signed, y: Signed) -> Signed {
+    let (xm, xn) = x;
+    let (ym, yn) = y;
+    if xn == yn {
+        let (sum, carry) = xm.add_raw(&ym);
+        assert!(carry == 0, "signed add overflow");
+        (sum, xn)
+    } else if xm >= ym {
+        (xm.sub_raw(&ym).0, xn)
+    } else {
+        (ym.sub_raw(&xm).0, yn)
+    }
+}
+
+fn signed_neg(x: Signed) -> Signed {
+    (x.0, !x.1 && !x.0.is_zero())
+}
+
 fn koblitz_group_order(a: u64, m: usize) -> Option<U512> {
-    if m > 120 {
+    if m > 511 {
         return None;
     }
-    let t1: i128 = if a == 1 { 1 } else { -1 };
-    let (mut t0, mut t) = (2i128, t1);
+    let mu_neg = a == 0; // t1 = 1 if a == 1 else -1
+    let mut t0: Signed = (u(2), false);
+    let mut t: Signed = (U512::ONE, mu_neg);
     for _ in 0..(m - 1) {
-        let next = t1 * t - 2 * t0;
+        // next = mu*t - 2*t0
+        let mut term1 = t;
+        if mu_neg {
+            term1 = signed_neg(term1);
+        }
+        let term2: Signed = (shl(&t0.0, 1), !t0.1);
+        let next = signed_add(term1, term2);
         t0 = t;
         t = next;
     }
-    let order = (1i128 << m) + 1 - t;
-    if order <= 0 {
+    // order = 2^m + 1 - t
+    let base: Signed = (power_of_two(m).add_mod(&U512::ONE, &MAX512), false);
+    let (mag, neg) = signed_add(base, signed_neg(t));
+    if neg || mag.is_zero() {
         return None;
     }
-    let mut out = U512::ZERO;
-    out.0[0] = order as u64;
-    out.0[1] = (order >> 64) as u64;
-    Some(out)
+    Some(mag)
 }
 
 // ============================================================================
@@ -627,6 +742,15 @@ fn point_order(ctx: &CurveCtx, point: &AffinePt, q: &U512, rng: &mut Rng) -> Opt
     let width = hi.sub_raw(&lo).0;
     let m = isqrt(&width).add_mod(&U512::ONE, &MAX512);
     let m64 = m.low_window(0, 64);
+    // BSGS memory is O(m): refuse sizes that would need an absurd table.
+    if m64 > (1u64 << 26) {
+        eprintln!(
+            "instance too large for BSGS order finding (table of ~2^{:.1} points); \
+             challenge generation is practical up to ~100-bit fields",
+            (m64 as f64).log2()
+        );
+        std::process::exit(1);
+    }
 
     // Baby steps j*P as one projective chain, batch-converted with a single
     // field inversion (Montgomery trick) instead of one inversion per step.
@@ -822,7 +946,7 @@ fn generate(kind: &str, bits: usize, seed: u64, min_n_bits: usize, rng: &mut Rng
             let mut usable: Option<(U512, U512, u64)> = None;
             let mut report = String::new();
             for aa in [0u64, 1] {
-                let e = koblitz_group_order(aa, bits).expect("degree too large for i128 trace");
+                let e = koblitz_group_order(aa, bits).expect("degree above 511");
                 let facs = factor(&e, rng);
                 let n = facs.iter().max().copied().unwrap();
                 let _ = write!(report, "a={} #E={} max_prime_factor={}; ", aa, to_hex(&e), to_hex(&n));
@@ -948,7 +1072,7 @@ fn instance_json(inst: &Instance) -> String {
 
 fn main() {
     let mut kind = String::new();
-    let mut bits = 0usize;
+    let mut bits_list: Vec<usize> = Vec::new();
     let mut count = 1usize;
     let mut seed = 0u64;
     let mut min_n_bits: Option<usize> = None;
@@ -958,7 +1082,14 @@ fn main() {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--kind" => kind = args.next().expect("--kind value"),
-            "--bits" => bits = args.next().expect("--bits value").parse().expect("bits"),
+            "--bits" => {
+                bits_list = args
+                    .next()
+                    .expect("--bits value")
+                    .split(',')
+                    .map(|s| s.parse().expect("bits"))
+                    .collect()
+            }
             "--count" => count = args.next().expect("--count value").parse().expect("count"),
             "--seed" => seed = args.next().expect("--seed value").parse().expect("seed"),
             "--min-n-bits" => {
@@ -972,32 +1103,45 @@ fn main() {
             }
         }
     }
-    if !matches!(kind.as_str(), "koblitz" | "binary" | "prime") || bits < 3 {
-        eprintln!("usage: challenge_gen --kind koblitz|binary|prime --bits N [--count K] [--seed S]");
-        eprintln!("                     [--min-n-bits N] [--out FILE] [--secrets FILE]");
+    let kinds: Vec<&str> = match kind.as_str() {
+        "all" => vec!["koblitz", "binary", "prime"],
+        "koblitz" | "binary" | "prime" => vec![Box::leak(kind.into_boxed_str()) as &str],
+        _ => {
+            eprintln!("usage: challenge_gen --kind koblitz|binary|prime|all --bits N[,N...] [--count K]");
+            eprintln!("                     [--seed S] [--min-n-bits N] [--out FILE] [--secrets FILE]");
+            std::process::exit(2);
+        }
+    };
+    if bits_list.is_empty() || bits_list.iter().any(|&b| b < 3) {
+        eprintln!("usage: challenge_gen --kind koblitz|binary|prime|all --bits N[,N...] [--count K]");
+        eprintln!("                     [--seed S] [--min-n-bits N] [--out FILE] [--secrets FILE]");
         std::process::exit(2);
     }
-    let min_n_bits = min_n_bits.unwrap_or(bits.saturating_sub(4).max(2));
 
     let mut rng = Rng::new(seed);
     let mut public = Vec::new();
     let mut private = Vec::new();
-    for i in 0..count {
-        let (inst, k) = generate(&kind, bits, seed + i as u64, min_n_bits, &mut rng);
-        eprintln!(
-            "{}: kind={} bits={} n_bits={} h={}",
-            inst.id,
-            inst.field_kind,
-            inst.bits,
-            inst.n.bit_len(),
-            inst.h.low_window(0, 64)
-        );
-        public.push(instance_json(&inst));
-        private.push(format!(
-            "  {{\n    \"id\": \"{}\",\n    \"secret_k\": \"{}\"\n  }}",
-            inst.id,
-            to_hex(&k)
-        ));
+    for &bits in &bits_list {
+        let min_n_bits = min_n_bits.unwrap_or(bits.saturating_sub(4).max(2));
+        for &k in &kinds {
+            for i in 0..count {
+                let (inst, k_sec) = generate(k, bits, seed + i as u64, min_n_bits, &mut rng);
+                eprintln!(
+                    "{}: kind={} bits={} n_bits={} h={}",
+                    inst.id,
+                    inst.field_kind,
+                    inst.bits,
+                    inst.n.bit_len(),
+                    inst.h.low_window(0, 64)
+                );
+                public.push(instance_json(&inst));
+                private.push(format!(
+                    "  {{\n    \"id\": \"{}\",\n    \"secret_k\": \"{}\"\n  }}",
+                    inst.id,
+                    to_hex(&k_sec)
+                ));
+            }
+        }
     }
     let public_doc = format!("[\n{}\n]\n", public.join(",\n"));
     match out {

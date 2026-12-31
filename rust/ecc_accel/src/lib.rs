@@ -748,7 +748,9 @@ pub struct Gf2mCtx {
     pub sparse_shifts: Option<Vec<usize>>,
     /// Degree <= 64 fast path: T[j][v] = v*x^(bits + 8j) mod f, so reducing a
     /// <2^128 product is eight table lookups instead of a bit-at-a-time loop.
-    narrow_reduce: Option<Box<[[u128; 256]; 8]>>,
+    /// For 64 < bits <= 128 the same table drives a 16-window reduction of a
+    /// <2^256 product; only windows the degree actually reaches are built.
+    narrow_reduce: Option<Box<[[u128; 256]; 16]>>,
 }
 
 impl Gf2mCtx {
@@ -761,7 +763,9 @@ impl Gf2mCtx {
         }
         let limbs = (bits + 63) / 64;
         let rem_bits = bits & 63;
-        let top_limb_mask = if rem_bits == 0 { u64::MAX } else { (1u64 << rem_bits) - 1 };
+        // For rem_bits == 0 the top limb holds only high bits, so the mask is
+        // zero; u64::MAX would make has_high_bits/clear miss them entirely.
+        let top_limb_mask = if rem_bits == 0 { 0 } else { (1u64 << rem_bits) - 1 };
 
         // Extract r(x) = modulus ^ (1 << bits)
         let mut r = modulus;
@@ -773,17 +777,34 @@ impl Gf2mCtx {
             }
         }
         let sparse_shifts = if shifts.len() <= 12 { Some(shifts) } else { None };
-        let narrow_reduce = if bits <= 64 {
+        let narrow_reduce = if bits <= 128 {
+            // f128 holds the low 128 bits of f; when bits = 128 the x^128
+            // term lives in limb 2, so f128 is exactly r = f - x^128 and the
+            // shift-reduce below stays inside u128.
             let f128 = modulus.0[0] as u128 | ((modulus.0[1] as u128) << 64);
-            let mut t = Box::new([[0u128; 256]; 8]);
-            for j in 0..8 {
-                for v in 1..256u128 {
-                    // T[j][v] = v*x^(bits + 8j) mod f; the shift fits u128
-                    // because bits + 8j + 8 <= 128.
-                    let mut acc = v << (bits + 8 * j);
-                    for i in (bits..128).rev() {
-                        if (acc >> i) & 1 == 1 {
-                            acc ^= f128 << (i - bits);
+            let mut t = Box::new([[0u128; 256]; 16]);
+            // Window j covers product bits [bits + 8j, bits + 8j + 8); the
+            // product degree is at most 2*bits - 2.
+            let windows = (bits - 2).div_ceil(8).min(15) + 1;
+            for v in 1..256u128 {
+                // T[0][v] = v*x^bits mod f: shift-reduce `bits` times.
+                let mut acc = v;
+                for _ in 0..bits {
+                    let top = (acc >> (bits - 1)) & 1;
+                    acc <<= 1;
+                    if top == 1 {
+                        acc ^= f128;
+                    }
+                }
+                t[0][v as usize] = acc;
+                // T[j][v] = T[j-1][v]*x^8 mod f.
+                for j in 1..windows {
+                    let mut acc = t[j - 1][v as usize];
+                    for _ in 0..8 {
+                        let top = (acc >> (bits - 1)) & 1;
+                        acc <<= 1;
+                        if top == 1 {
+                            acc ^= f128;
                         }
                     }
                     t[j][v as usize] = acc;
@@ -903,8 +924,9 @@ impl Gf2mCtx {
     #[inline]
     fn mul_narrow(&self, a: &U512, b: &U512) -> U512 {
         let m = self.bits;
-        let mut prod = clmul64(a.0[0], b.0[0]);
-        if let Some(ref table) = self.narrow_reduce {
+        let table = self.narrow_reduce.as_ref().expect("narrow table");
+        if m <= 64 {
+            let prod = clmul64(a.0[0], b.0[0]);
             let lo_mask = (1u128 << m) - 1;
             let hi = prod >> m;
             let mut acc = prod & lo_mask;
@@ -916,17 +938,45 @@ impl Gf2mCtx {
             }
             return U512([acc as u64, (acc >> 64) as u64, 0, 0, 0, 0, 0, 0]);
         }
-        let modulus = self.modulus.0[0] as u128 | ((self.modulus.0[1] as u128) << 64);
-        for i in (m..128).rev() {
-            if (prod >> i) & 1 == 1 {
-                prod ^= modulus << (i - m);
+        // 64 < m <= 128: full 256-bit product, then 16 windows. Partial
+        // products combine with XOR (polynomial coefficients are in GF(2),
+        // no carries).
+        let p0 = clmul64(a.0[0], b.0[0]);
+        let p1a = clmul64(a.0[0], b.0[1]);
+        let p1b = clmul64(a.0[1], b.0[0]);
+        let p2 = clmul64(a.0[1], b.0[1]);
+        let prod = [
+            p0 as u64,
+            (p0 >> 64) as u64 ^ p1a as u64 ^ p1b as u64,
+            (p1a >> 64) as u64 ^ (p1b >> 64) as u64 ^ p2 as u64,
+            (p2 >> 64) as u64,
+        ];
+        // extract window bytes above bit m, then fold
+        let mut acc = [0u64; 2];
+        acc[0] = prod[0];
+        acc[1] = if m == 128 { prod[1] } else { prod[1] & ((1u64 << (m - 64)) - 1) };
+        for j in (0..16).rev() {
+            let pos = m + 8 * j;
+            if pos >= 2 * m - 1 {
+                continue;
+            }
+            let v = ((prod[pos / 64] >> (pos % 64)) as u8)
+                | if pos % 64 > 56 && pos / 64 + 1 < 4 {
+                    (prod[pos / 64 + 1] << (64 - pos % 64)) as u8
+                } else {
+                    0
+                };
+            if v != 0 {
+                let t = table[j][v as usize];
+                acc[0] ^= t as u64;
+                acc[1] ^= (t >> 64) as u64;
             }
         }
-        U512([prod as u64, (prod >> 64) as u64, 0, 0, 0, 0, 0, 0])
+        U512([acc[0], acc[1], 0, 0, 0, 0, 0, 0])
     }
 
     pub fn mul(&self, a: &U512, b: &U512) -> U512 {
-        if self.bits <= 64 {
+        if self.bits <= 128 {
             return self.mul_narrow(a, b);
         }
         let l = self.limbs;
@@ -950,7 +1000,7 @@ impl Gf2mCtx {
 
     #[inline]
     pub fn sqr(&self, a: &U512) -> U512 {
-        if self.bits <= 64 {
+        if self.bits <= 128 {
             return self.mul_narrow(a, a);
         }
         let l = self.limbs;
@@ -973,6 +1023,20 @@ impl Gf2mCtx {
         }
         if self.bits <= 63 {
             return self.inv_narrow(a);
+        }
+        if self.bits <= 128 {
+            // a^(2^m - 2): about 1.5m narrow multiplies, no wide EGCD.
+            let mut exp = U512::ZERO;
+            exp.0[self.bits >> 6] = 1u64 << (self.bits & 63);
+            exp = exp.sub_raw(&U512([2, 0, 0, 0, 0, 0, 0, 0])).0;
+            let mut acc = U512::ONE;
+            for i in (0..exp.bit_len()).rev() {
+                acc = self.mul_narrow(&acc, &acc);
+                if exp.bit(i) {
+                    acc = self.mul_narrow(&acc, a);
+                }
+            }
+            return Some(acc);
         }
         let mut u = *a;
         let mut v = self.modulus;
@@ -2574,20 +2638,19 @@ mod tests {
             z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
             z ^ (z >> 31)
         };
-        for bits in [2usize, 17, 61, 63, 64] {
+        // Known irreducibles (pow-based inverse requires irreducibility).
+        let cases: [(usize, [u64; 3]); 7] = [
+            (2, [0b111, 0, 0]),                        // x^2+x+1
+            (17, [(1 << 17) | 0b1001, 0, 0]),          // x^17+x^3+1
+            (61, [(1 << 61) | 0b100111, 0, 0]),        // x^61+x^5+x^2+1
+            (63, [(1 << 63) | 0b11, 0, 0]),            // x^63+x+1
+            (64, [0b11011, 1, 0]),                     // x^64+x^4+x^3+x+1
+            (97, [(1 << 6) | 1, 1 << (97 - 64), 0]),   // x^97+x^6+1
+            (128, [0b10000111, 0, 1]),                 // x^128+x^7+x^2+x+1
+        ];
+        for (bits, f) in cases {
             let mut m = U512::ZERO;
-            m.0[0] = next() | 1;
-            m.0[1] = next();
-            // degree exactly `bits`, odd (as Gf2mCtx::new requires)
-            m.0[bits / 64] |= 1u64 << (bits % 64);
-            for i in 0..8 {
-                if i * 64 > bits {
-                    m.0[i] = 0;
-                } else if (i + 1) * 64 > bits + 1 {
-                    m.0[i] &= (1u64 << (bits + 1 - i * 64)) - 1;
-                }
-            }
-            m.0[0] |= 1;
+            m.0[..3].copy_from_slice(&f);
             let gf = Gf2mCtx::new(bits, m).unwrap();
             // reference: generic schoolbook + reduce_1024 on raw buffers
             let reference = |a: &U512, b: &U512| {
@@ -2602,9 +2665,9 @@ mod tests {
                 gf.reduce_1024(prod)
             };
             for _ in 0..2000 {
-                let mut a = U512([next(), next(), 0, 0, 0, 0, 0, 0]);
-                let mut b = U512([next(), next(), 0, 0, 0, 0, 0, 0]);
-                for i in 0..2 {
+                let mut a = U512([next(), next(), next(), next(), 0, 0, 0, 0]);
+                let mut b = U512([next(), next(), next(), next(), 0, 0, 0, 0]);
+                for i in 0..4 {
                     if i * 64 >= bits {
                         a.0[i] = 0;
                         b.0[i] = 0;
@@ -2616,11 +2679,9 @@ mod tests {
                 assert_eq!(gf.mul(&a, &b), reference(&a, &b), "mul bits={bits}");
                 assert_eq!(gf.sqr(&a), reference(&a, &a), "sqr bits={bits}");
                 if !a.is_zero() {
-                    // the test modulus is not required to be irreducible, so
-                    // some elements share a factor with f and have no inverse
-                    if let Some(inv) = gf.inv(&a) {
-                        assert_eq!(gf.mul(&a, &inv), U512::ONE, "inv bits={bits}");
-                    }
+                    // f is irreducible here, so every nonzero element inverts
+                    let inv = gf.inv(&a).expect("inv");
+                    assert_eq!(gf.mul(&a, &inv), U512::ONE, "inv bits={bits}");
                 }
             }
         }
