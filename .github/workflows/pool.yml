@@ -5,11 +5,16 @@ on:
     paths: ["pool/**", ".github/workflows/pool.yml"]
   pull_request:
     paths: ["pool/**", ".github/workflows/pool.yml"]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 defaults:
   run:
     working-directory: pool
 jobs:
   stark:
+    timeout-minutes: 45
     if: ${{ ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ${{ vars.RUNS_ON || 'wrx90' }}
     steps:
@@ -28,12 +33,13 @@ jobs:
           name: eccstark
           path: pool/stark/target/release/eccstark
   python:
+    timeout-minutes: 45
     needs: stark
     if: ${{ ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ${{ vars.RUNS_ON || 'wrx90' }}
     strategy:
       matrix:
-        python: ["3.11", "3.12", "3.13"]
+        python: ${{ fromJSON(github.event_name == 'pull_request' && '["3.13"]' || '["3.11", "3.12", "3.13"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
