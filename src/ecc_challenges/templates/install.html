@@ -32,9 +32,8 @@ curl -fsSL https://ecc-challenges.com/install.sh | sh</pre>
 
   <div class="os-panel macos" id="macos">
     <h3>macOS, Apple silicon or Intel</h3>
-    <p class="muted">The worker uses the Mac's GPU through Metal. Needs the Xcode command line tools and Python 3.10 or newer; the <code>python3</code> that ships with macOS can be older.</p>
-<pre tabindex="0"><span class="c"># once: developer tools and a current Python</span>
-xcode-select --install
+    <p class="muted">The worker uses the Mac's GPU through Metal. Needs the Xcode command line tools and Python 3.10 or newer; the <code>python3</code> that ships with macOS can be older. The first two lines set those up once; the last line is the install, and the one to run again to update.</p>
+<pre tabindex="0">xcode-select --install
 brew install python
 
 curl -fsSL https://ecc-challenges.com/install.sh | sh</pre>
