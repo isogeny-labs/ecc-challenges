@@ -53,7 +53,13 @@ def test_status_table_groups_numeric_sizes_without_moving_counts(monkeypatch, mo
 
 
 @pytest.mark.parametrize("mode", ["live", "reversed", "offline"])
-def test_home_cards_keep_all_challenge_links(monkeypatch, mode):
+def test_home_rows_keep_all_challenge_links(monkeypatch, mode):
+    """The home page lists every challenge once, whatever the snapshot says.
+
+    The list is the ladder rows ("rung"); it was a card grid until the page was
+    rebuilt around the search. The invariants are unchanged: 24 links, exactly
+    the 10 solved ones pointing at /results, and no challenge listed twice.
+    """
     app = application(db=UnavailableDB() if mode == "offline" else None)
     with TestClient(app, base_url="https://ecc-challenges.com") as client:
         if mode == "reversed":
@@ -62,11 +68,11 @@ def test_home_cards_keep_all_challenge_links(monkeypatch, mode):
             monkeypatch.setattr(StatusReader, "read", lambda self: snapshot)
         response = client.get("/")
     assert response.status_code == 200
-    cards = re.findall(r'<a class="challenge-card ([^"]+)" href="/(results|challenges)/([^"]+)">', response.text)
-    assert len(cards) == 24
-    assert sum("solved-card" in classes.split() for classes, _, _ in cards) == 10
-    assert all(destination == ("results" if "solved-card" in classes.split() else "challenges") for classes, destination, _ in cards)
-    assert len({campaign for _, _, campaign in cards}) == 24
+    rows = re.findall(r'<a class="rung ([^"]+)" href="/(results|challenges)/([^"]+)">', response.text)
+    assert len(rows) == 24
+    assert sum("is-solved" in classes.split() for classes, _, _ in rows) == 10
+    assert all(destination == ("results" if "is-solved" in classes.split() else "challenges") for classes, destination, _ in rows)
+    assert len({campaign for _, _, campaign in rows}) == 24
 
 
 def test_curve_families_are_named_in_plain_language():
