@@ -1,0 +1,69 @@
+# Deploy the public site to the single-host GCP deployment on every merge to
+# main. Builds the web and audit images here (not on the VM, whose CPUs serve
+# the site), ships them through a GCS bucket the VM can read with its existing
+# storage scope, and applies them with scripts/site_deploy.sh over IAP SSH.
+# Auth is Workload Identity Federation; no keys are stored anywhere.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One rollout at a time; a newer merge waits for the in-flight one.
+concurrency:
+  group: site-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  GCP_PROJECT: ecc-challenges
+  WIF_PROVIDER: projects/499082176382/locations/global/workloadIdentityPools/github/providers/github-oidc
+  DEPLOY_SA: gha-deploy@ecc-challenges.iam.gserviceaccount.com
+  VM: ecc-challenges-web-v2
+  ZONE: us-west1-a
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build images
+        run: |
+          set -euo pipefail
+          sha="${{ github.sha }}"
+          docker build -t "ecc-challenges-web:$sha" -f Dockerfile.web .
+          docker build -t "ecc-challenges-audit:$sha" -f Dockerfile.audit .
+
+      - name: Upload image archives
+        run: |
+          set -euo pipefail
+          sha="${{ github.sha }}"
+          docker save "ecc-challenges-web:$sha" | gzip > web.tar.gz
+          docker save "ecc-challenges-audit:$sha" | gzip > audit.tar.gz
+          gsutil -q cp web.tar.gz "gs://ecc-site-deploy/$sha/web.tar.gz"
+          gsutil -q cp audit.tar.gz "gs://ecc-site-deploy/$sha/audit.tar.gz"
+
+      - name: Apply on the site host
+        run: |
+          set -euo pipefail
+          gcloud compute scp scripts/site_deploy.sh "eccadmin@${{ env.VM }}:/tmp/site_deploy.sh" \
+            --zone "${{ env.ZONE }}" --project "${{ env.GCP_PROJECT }}" \
+            --tunnel-through-iap --quiet
+          gcloud compute ssh "eccadmin@${{ env.VM }}" \
+            --zone "${{ env.ZONE }}" --project "${{ env.GCP_PROJECT }}" \
+            --tunnel-through-iap --quiet \
+            --command "bash /tmp/site_deploy.sh ${{ github.sha }}"
