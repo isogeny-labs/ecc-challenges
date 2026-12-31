@@ -261,15 +261,16 @@ def test_missing_live_figures_do_not_imply_availability(path):
         response = client.get(path)
     assert response.status_code == 200
     html = response.text
-    assert "<dt>Open challenges</dt><dd>—" in html
-    assert "Live count unavailable" in html
     assert "Not open yet" not in html
-    assert html.count(">Status unavailable</a>") == 14
+    assert html.count("Status unavailable") == 14
     assert 'aria-labelledby="catalogue-title"' in html
     assert 'id="catalogue-title"' in html
     if path == "/":
         assert "Live figures are unavailable" in html
+        assert "<dt>Open challenges</dt>" not in html
     else:
+        assert "<dt>Open challenges</dt><dd>—" in html
+        assert "Live count unavailable" in html
         assert "Update time unavailable." in html
         assert "unavailable UTC" not in html
 

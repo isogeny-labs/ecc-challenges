@@ -1,4 +1,4 @@
-"""Both challenge tables preserve identity and progress when grouped by status."""
+"""The activity table and homepage cards preserve challenge identity."""
 
 import re
 
@@ -11,8 +11,7 @@ from test_results import UnavailableDB
 
 
 @pytest.mark.parametrize("mode", ["live", "reversed", "offline"])
-@pytest.mark.parametrize("path", ["/", "/status"])
-def test_tables_group_numeric_sizes_without_moving_counts_or_results(monkeypatch, mode, path):
+def test_status_table_groups_numeric_sizes_without_moving_counts(monkeypatch, mode):
     monkeypatch.delenv("MULTICURVE_ENABLED", raising=False)
     app = application(db=UnavailableDB() if mode == "offline" else None)
     with TestClient(app, base_url="https://ecc-challenges.com") as client:
@@ -20,7 +19,7 @@ def test_tables_group_numeric_sizes_without_moving_counts_or_results(monkeypatch
             snapshot = client.get("/v1/status").json()
             snapshot["campaigns"].reverse()
             monkeypatch.setattr(StatusReader, "read", lambda self: snapshot)
-        response = client.get(path)
+        response = client.get("/status")
     assert response.status_code == 200
     table = re.search(r'<table class="challenge-status[^"]*">(.*?)</table>', response.text, re.S).group(1)
     headings = re.findall(r'<tbody[^>]*>\s*<tr><th scope="rowgroup"[^>]*>(.*?)</th>', table)
@@ -46,16 +45,28 @@ def test_tables_group_numeric_sizes_without_moving_counts_or_results(monkeypatch
         elif mode != "offline" and campaign == "ecc2k-130":
             assert destination == "challenges"
             assert state == "open"
-            if path == "/status":
-                assert '<span class="mono">5.96%</span>' in cells[4]
-                assert cells[6:] == ["3", "2", "338,034,801", "4"]
-            else:
-                assert '<span class="pct progress-primary">5.96%</span>' in cells[4]
+            assert '<span class="mono">5.96%</span>' in cells[3]
+            assert cells[4] == "2"
         else:
             assert destination == "challenges"
             assert state == "not-started"
-            if path == "/":
-                assert cells[4].strip() == "—"
+
+
+@pytest.mark.parametrize("mode", ["live", "reversed", "offline"])
+def test_home_cards_keep_all_challenge_links(monkeypatch, mode):
+    app = application(db=UnavailableDB() if mode == "offline" else None)
+    with TestClient(app, base_url="https://ecc-challenges.com") as client:
+        if mode == "reversed":
+            snapshot = client.get("/v1/status").json()
+            snapshot["campaigns"].reverse()
+            monkeypatch.setattr(StatusReader, "read", lambda self: snapshot)
+        response = client.get("/")
+    assert response.status_code == 200
+    cards = re.findall(r'<a class="challenge-card ([^"]+)" href="/(results|challenges)/([^"]+)">', response.text)
+    assert len(cards) == 24
+    assert sum("solved-card" in classes.split() for classes, _, _ in cards) == 10
+    assert all(destination == ("results" if "solved-card" in classes.split() else "challenges") for classes, destination, _ in cards)
+    assert len({campaign for _, _, campaign in cards}) == 24
 
 
 def test_curve_families_are_named_in_plain_language():
