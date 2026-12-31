@@ -31,10 +31,9 @@
 <div class="panel alert gap-top" role="alert">
   <h3>Copy your new {{ issued_scope }} key now</h3>
   {% if issued_scope == "account" %}
-  <p class="muted">It is shown only once. This key creates and revokes keys, so keep it off worker machines. Save it for the <code>ecc</code> command:</p>
+  <p class="muted">It is shown only once. This key creates and revokes keys, so keep it off worker machines. Save it for the <code>ecc</code> command, which prompts for it and does not echo it:</p>
   <div class="code secret">{{ issued }}</div>
-  <pre tabindex="0"><span class="c"># paste the key when prompted; it is not echoed</span>
-ecc login</pre>
+  <pre tabindex="0">ecc login</pre>
   <p class="note">A worker needs a worker key instead. See <a href="/docs/cli">the command-line tool</a>.</p>
   {% else %}
   <p class="muted">It is shown only once. These commands carry it, so they work end to end: install the worker, save the key where only you can read it and offer to start.{% if issued_campaign %} Challenge: {{ names.get(issued_campaign, issued_campaign) }} (change it in step 2 before creating a key).{% endif %}</p>
@@ -45,8 +44,8 @@ ecc login</pre>
   <details>
     <summary>Key only, for Docker and other setups</summary>
     <div class="code secret">{{ issued }}</div>
-    <pre tabindex="0"><span class="c"># paste the key when prompted, then press Ctrl-D</span>
-mkdir -p ~/.config/ecc-challenges
+    <p class="muted">Run both lines, paste the key when the second waits for it, then press Ctrl-D.</p>
+    <pre tabindex="0">mkdir -p ~/.config/ecc-challenges
 (umask 077; cat > ~/.config/ecc-challenges/api-key)</pre>
   </details>
   <p class="note">The installer saves the key to <code>~/.config/ecc-challenges/api-key</code> and drops it from the environment before the worker starts. The command stays in your shell history; on a shared machine, run <code>history -c</code> afterwards or revoke the key here when you are done.</p>
@@ -180,9 +179,8 @@ mkdir -p ~/.config/ecc-challenges
 
     <div class="os-panel linux">
       <h3>NVIDIA GPU, with Docker</h3>
-      <p class="muted">Needs Docker and the <a href="https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html">NVIDIA Container Toolkit</a>. Save your key to <code>~/.config/ecc-challenges/api-key</code> (mode <code>0600</code>) first.</p>
-<pre tabindex="0"><span class="c"># one directory per GPU; keep it between restarts</span>
-GPU_ID=0
+      <p class="muted">Needs Docker and the <a href="https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html">NVIDIA Container Toolkit</a>. Save your key to <code>~/.config/ecc-challenges/api-key</code> (mode <code>0600</code>) first. Use one data directory per GPU and keep it between restarts.</p>
+<pre tabindex="0">GPU_ID=0
 CAMPAIGN={{ selected_campaign }}
 WORKER="ecc-gpu-$CAMPAIGN-$GPU_ID"
 mkdir -p "$PWD/ecc-data-$CAMPAIGN-$GPU_ID"
@@ -229,9 +227,8 @@ docker logs --tail 100 -f "$WORKER"</pre>
     </div>
 
     <div class="os-panel macos">
-      <p class="muted">Apple silicon or Intel. The worker uses the Mac's GPU through Metal. In Terminal:</p>
-<pre tabindex="0"><span class="c"># once, if you don't have the developer tools yet</span>
-xcode-select --install
+      <p class="muted">Apple silicon or Intel. The worker uses the Mac's GPU through Metal. The first line installs the developer tools, if you do not have them yet. In Terminal:</p>
+<pre tabindex="0">xcode-select --install
 
 curl -fsSL https://ecc-challenges.com/install.sh | {{ sh_env }}sh</pre>
       <ul class="plain note">

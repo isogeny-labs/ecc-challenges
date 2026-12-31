@@ -18,9 +18,8 @@
 
   <div class="os-panel linux" id="linux">
     <h3>Linux, x86-64 or arm64</h3>
-    <p class="muted">Runs on the CPU, or on an NVIDIA GPU when the CUDA toolkit (<code>nvcc</code>) is installed. Needs <code>curl</code>, Python 3.10 or newer and a C++ compiler.</p>
-<pre tabindex="0"><span class="c"># once: build tools (Debian/Ubuntu shown; the installer names them for other distributions)</span>
-sudo apt install -y curl python3 g++
+    <p class="muted">Runs on the CPU, or on an NVIDIA GPU when the CUDA toolkit (<code>nvcc</code>) is installed. Needs <code>curl</code>, Python 3.10 or newer and a C++ compiler. The first line installs those once on Debian and Ubuntu; on other distributions the installer names the packages it needs.</p>
+<pre tabindex="0">sudo apt install -y curl python3 g++
 
 curl -fsSL https://ecc-challenges.com/install.sh | sh</pre>
     <ul class="plain note">
