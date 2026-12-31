@@ -7,18 +7,18 @@
      These overrides are scoped to this page only (page_styles is per-template),
      so the rest of the site keeps the light reading palette. */
   :root{
-    --bg:#0a0f13;--surface:#101920;--sunk:#0d151b;--ink:#e3edf4;--muted:#8ba1b0;--faint:#64798a;
+    --bg:#0a0f13;--surface:#101920;--sunk:#0d151b;--ink:#e3edf4;--muted:#8ba1b0;--faint:#6f8597;
     --line:#1d2b35;--accent:#3fd0bb;--accent-ink:#04171a;--accent-soft:#3fd0bb14;--ok:#3fd0bb;
     --code-bg:#060e12;--code-ink:#dbe8f0;--code-dim:#7f95a4;
     --serif:var(--sans);
   }
   @media (prefers-color-scheme:dark){:root{
-    --bg:#0a0f13;--surface:#101920;--sunk:#0d151b;--ink:#e3edf4;--muted:#8ba1b0;--faint:#64798a;
+    --bg:#0a0f13;--surface:#101920;--sunk:#0d151b;--ink:#e3edf4;--muted:#8ba1b0;--faint:#6f8597;
     --line:#1d2b35;--accent:#3fd0bb;--accent-ink:#04171a;--accent-soft:#3fd0bb14;--ok:#3fd0bb;
     --code-bg:#060e12;--code-ink:#dbe8f0;--code-dim:#7f95a4;
   }}
   /* instrument-panel accents, used only here */
-  .console{--live:#3fd0bb;--target:#e0a93b;--done:#55707f}
+  .console{--live:#3fd0bb;--target:#e0a93b;--done:#668799}
 
   main.wrap{width:min(1080px,100% - 48px)}
   /* No serif anywhere on this page: headings share the body grotesque. */
@@ -126,7 +126,7 @@
   .ladder-axis .r{text-align:right}
   .ladder-axis .ax-scale{display:flex;justify-content:space-between;align-items:baseline}
   .ladder-axis .ax-scale em{font-style:normal}
-  .ladder-axis .ax-scale em:nth-child(2){color:var(--line)}
+  .ladder-axis .ax-scale em:nth-child(2){color:var(--faint)}
   .ladder-note{font-size:.84rem;color:var(--faint);margin:16px 0 0}
   .ladder-note a{color:var(--muted)}
 

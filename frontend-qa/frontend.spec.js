@@ -65,22 +65,25 @@ for (const path of paths) {
   });
 }
 
-test('the collection filters fixed challenges from the keyboard', async ({page}) => {
+test('the ladder filters fixed challenges from the keyboard', async ({page}) => {
+  // The collection is the ladder rows ("rung"), sorted by expected work, easiest
+  // first; it was a card grid until the home page was rebuilt around the search.
+  // The modes are Open / All / Solved, in that order, as a segmented radiogroup.
   await page.goto(origin + '/');
-  const board = page.getByRole('region', {name: /Choose a challenge/});
-  const rows = board.locator('a.challenge-card:visible');
+  const board = page.getByRole('region', {name: /The ladder/});
+  const rows = board.locator('a.rung:visible');
   await expect(rows).toHaveCount(14);
   await expect(rows.first()).toContainText('ECC2K-130');
-  await expect(rows.first()).toContainText('Accepting work');
+  await expect(rows.first()).toContainText('Accepting');
   expect(await board.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 
-  await page.getByRole('radio', {name: 'Unsolved (14)'}).focus();
+  await page.getByRole('radio', {name: 'Open'}).focus();
   await page.keyboard.press('ArrowRight');
   await expect(rows).toHaveCount(24);
-  await expect(board.locator('a.challenge-card[href^="/results/"]:visible')).toHaveCount(10);
+  await expect(board.locator('a.rung[href^="/results/"]:visible')).toHaveCount(10);
   await page.keyboard.press('ArrowRight');
   await expect(rows).toHaveCount(10);
-  await expect(board.locator('a.challenge-card[href^="/results/"]:visible')).toHaveCount(10);
+  await expect(board.locator('a.rung[href^="/results/"]:visible')).toHaveCount(10);
   await rows.first().click();
   await expect(page).toHaveURL(/\/results\/ecc2-79$/);
 });
