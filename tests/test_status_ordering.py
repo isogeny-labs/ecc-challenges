@@ -47,8 +47,8 @@ def test_tables_group_numeric_sizes_without_moving_counts_or_results(monkeypatch
             assert destination == "challenges"
             assert state == "open"
             if path == "/status":
-                assert '<span class="mono">5.96%</span>' in cells[4]
-                assert cells[6:] == ["3", "2", "338,034,801", "4"]
+                assert '<span class="mono">5.96%</span>' in cells[3]
+                assert cells[4] == "2"
             else:
                 assert '<span class="pct progress-primary">5.96%</span>' in cells[4]
         else:

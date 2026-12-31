@@ -2,24 +2,13 @@
 {% import "_work.html" as work %}
 {% import "_names.html" as names %}
 {% block title %}Live status · ECC Challenges{% endblock %}
-{% block description %}Live progress of the public ECC Challenges search: estimated work against each Certicom challenge, points per hour, active runs and queue depth.{% endblock %}
+{% block description %}Live progress and recent activity for the public ECC Challenges search.{% endblock %}
 {% block page_styles %}
-    #challenges:has([value=overview]:checked) .activity-only,
-    #challenges:has([value=activity]:checked) .challenge-status td:nth-child(2),
-    #challenges:has([value=activity]:checked) .overview-only{display:none}
     .challenge-status tbody.solved tr:first-child{display:table-row}
     .challenge-status .row-status{white-space:normal;max-width:14em}
     .challenge-status .bar.mini{width:72px}
     #status-live .alert{margin-top:10px}
     #status-live .table-note{max-width:82ch}
-    /* The digest note names the columns that the width dropped; it goes
-       away at the width where base.html brings .col-l back. */
-    @media (min-width:741px){.digest-note{display:none}}
-    #verification :is(th,td){white-space:normal;min-width:7rem;padding:8px;font-size:.83rem;letter-spacing:0}
-    #verification tbody th{background:none;white-space:nowrap}
-    #verification thead th{vertical-align:bottom}
-    /* The note describes the narrow layout, so it only belongs there. */
-    .digest-note{display:none}
     .progress-card{border:0;border-radius:0}
     .progress-card .top{flex-wrap:wrap;row-gap:4px}
     @media (max-width:960px){
@@ -34,19 +23,12 @@
       #status-totals .stat+.stat{border:0;border-left:1px solid var(--line)}
     }
     @media (max-width:740px){
-      /* .col-l is gone from here down (base.html), so the columns that remain
-         need a smaller floor than the six-column desktop layout asked for. */
-      #verification :is(th,td){min-width:5.5rem}
-      .digest-note{display:block}
-      .challenge-status tr{grid-template-columns:2rem 1fr 1fr 1.35fr}
-      .challenge-status .identity{grid-column:1/4;grid-row:1}
-      .challenge-status .row-status{grid-column:4;grid-row:1;text-align:right}
+      .challenge-status tr{grid-template-columns:1fr 1fr 1fr}
+      .challenge-status .identity{grid-column:1/3;grid-row:1}
+      .challenge-status .row-status{grid-column:3;grid-row:1;text-align:right}
       .challenge-status td:nth-child(2){text-align:left}
       .challenge-status td:nth-child(2)::before{content:"Bits";display:block;color:var(--muted);font-size:.71rem}
       .challenge-status .bar.mini{display:none}
-      #challenges:has([value=activity]:checked) tr{grid-template-columns:repeat(3,minmax(0,1fr))}
-      #challenges:has([value=activity]:checked) td.num{text-align:left}
-      #challenges:has([value=overview]:checked) .not-started :is(.points,.progress){display:none}
       .challenge-status .not-started .expected::before{display:inline;margin-right:6px}
       .challenge-status .not-started td:nth-child(2){grid-column:1/3}
       .challenge-status .not-started td:nth-child(2)::before{content:none}
@@ -63,7 +45,6 @@
 {% include "_live.html" %}
 <div id="status-totals" data-live-region data-live-as-of="{{ live_as_of or '' }}">
 {% if snapshot and snapshot.stale %}<div class="panel alert gap-bottom" role="status"><p>These are stored figures from {{ snapshot.as_of[:19].replace("T", " ") }} UTC, not live counts: the site cannot read its database right now, so nothing below is updating. Archived points and published results are unaffected.</p></div>{% endif %}
-{% set v2 = snapshot and snapshot.compute_ready > 1 %}
 {% set open_rows = snapshot.campaigns|selectattr("received_points", "ne", none)|list if snapshot else [] %}
 {% set unsolved = challenges|rejectattr("solved_in_2009")|list|length %}
 {% set accepting = open_rows|rejectattr("solved_in_2009")|list|length %}
@@ -76,11 +57,8 @@
 </div>
 <section id="challenges">
   <div class="catalogue-tools">
-    <div class="catalogue-filters" role="radiogroup" aria-label="Status columns">
-      <label><input type="radio" name="columns" value="overview" checked>Overview</label>
-      <label><input type="radio" name="columns" value="activity">Activity</label>
-    </div>
-    <a href="#verification">Verification ↓</a>
+    <p class="muted">All 24 challenges, with the useful public signals in one view.</p>
+    <a href="/">Browse details <span aria-hidden="true">→</span></a>
   </div>
   <div id="status-live" data-live-region>
   {% if not snapshot %}<div class="panel alert gap-bottom"><p>Live counts are unavailable right now. The challenge list below is still accurate.</p></div>
@@ -88,23 +66,17 @@
   <div class="table-wrap board-wrap" role="region" aria-labelledby="catalogue-title" tabindex="0"><table class="challenge-status">
     <thead><tr>
       <th>Challenge</th>
-      <th class="num overview-only">Bits</th>
-      <th class="num overview-only">Expected ops</th>
-      <th class="overview-only">Status</th>
-      <th class="num overview-only">Progress</th>
-      <th class="num activity-only">Points/h</th>
-      <th class="num activity-only">Runs</th>
-      <th class="num activity-only">Active 24 h</th>
-      <th class="num">Points</th>
-      {% if v2 %}<th class="num activity-only">Individually checked points</th>{% endif %}
-      <th class="num activity-only">Queued</th>
+      <th class="num">Bits</th>
+      <th>Status</th>
+      <th class="num">Progress</th>
+      <th class="num">Active 24 h</th>
     </tr></thead>
     {% set rows = snapshot.campaigns if snapshot else challenges %}
     {% for solved, group in rows|sort(attribute="family_order")|sort(attribute="field_bits")|groupby("solved_in_2009") %}
     <tbody class="{{ 'solved' if solved else 'open' }}">
-    <tr><th scope="rowgroup" colspan="{{ 11 if v2 else 10 }}">{% if solved %}Solved<small>{{ group|length }} challenges, closed between 1997 and 2004</small>{% else %}Unsolved<small>{{ group|length }} challenges, smallest first</small>{% endif %}</th></tr>
+    <tr><th scope="rowgroup" colspan="5">{% if solved %}Solved<small>{{ group|length }} challenges, closed between 1997 and 2004</small>{% else %}Unsolved<small>{{ group|length }} challenges, smallest first</small>{% endif %}</th></tr>
     {% for bits, sized in group|groupby("field_bits") %}
-    {{ names.size_row(bits, sized|map(attribute="id")|map("upper")|map("replace", "ECCP-", "ECCp-")|list, 11 if v2 else 10) }}
+    {{ names.size_row(bits, sized|map(attribute="id")|map("upper")|map("replace", "ECCP-", "ECCp-")|list, 5) }}
     {% for challenge in sized %}
       {% set row = challenge if snapshot else challenge.public() %}
       {% set is_open = row.received_points is defined and row.received_points is not none %}
@@ -113,22 +85,16 @@
       <tr class="{{ state }}">
         <td class="identity" data-bits="{{ row.field_bits }}">{{ names.symbol(row) }}<a class="name" href="/{{ 'results' if row.solved_in_2009 else 'challenges' }}/{{ row.id }}">{{ row.name }}</a>{{ names.kind(row) }}</td>
         <td class="num">{{ row.field_bits }}</td>
-        <td class="num overview-only expected" data-label="Est. ops" title="{{ row.estimated_operations_2009 or '' }} (Certicom 2009)">{{ work.expected(challenge) }}</td>
-        <td class="row-status overview-only">{% if row.solved_in_2009 %}{{ work.solved_status(row, row.name) }}{% elif is_open %}<a class="tag open" href="/challenges/{{ row.id }}">Accepting work</a>{% else %}<a class="tag" href="/challenges/{{ row.id }}">{{ "Not open yet" if snapshot else "Status unavailable" }}</a>{% endif %}</td>
-        <td class="num overview-only progress" data-label="Progress">{% if row.solved_in_2009 %}{{ work.solved(row) }}{% elif is_open %}<span class="bar mini" aria-hidden="true"><span style="width:{{ [primary.expected_work_percent or 0, 100]|min }}%"></span></span><span class="mono">{{ primary.expected_work_percent|percent }}</span>{% else %}—{% endif %}</td>
-        <td class="num activity-only" data-label="Points/h">{{ "{:,.0f}".format(row.points_per_hour) if is_open else "—" }}</td>
-        <td class="num activity-only" data-label="Runs">{{ "{:,}".format(row.total_runs) if is_open else "—" }}</td>
-        <td class="num activity-only" data-label="Active 24 h">{{ "{:,}".format(row.recent_runs_24h) if is_open else "—" }}</td>
-        <td class="num points" data-label="Points">{{ "{:,}".format(row.received_points + (row.historical_points or 0)) if is_open else "—" }}</td>
-        {% if v2 %}<td class="num activity-only" data-label="Checked points">{{ "{:,}".format(row.generic_verified_points) if row.generic_verified_points is not none else "—" }}</td>{% endif %}
-        <td class="num activity-only" data-label="Queued">{{ "{:,}".format(row.pending_batches) if is_open else "—" }}</td>
+        <td class="row-status">{% if row.solved_in_2009 %}{{ work.solved_status(row, row.name) }}{% elif is_open %}<a class="tag open" href="/challenges/{{ row.id }}">Accepting work</a>{% else %}<a class="tag" href="/challenges/{{ row.id }}">{{ "Not open yet" if snapshot else "Status unavailable" }}</a>{% endif %}</td>
+        <td class="num progress" data-label="Progress">{% if row.solved_in_2009 %}{{ work.solved(row) }}{% elif is_open %}<span class="bar mini" aria-hidden="true"><span style="width:{{ [primary.expected_work_percent or 0, 100]|min }}%"></span></span><span class="mono">{{ primary.expected_work_percent|percent }}</span>{% else %}—{% endif %}</td>
+        <td class="num" data-label="Active 24 h">{{ "{:,}".format(row.recent_runs_24h) if is_open else "—" }}</td>
       </tr>
     {% endfor %}
     {% endfor %}
     </tbody>
     {% endfor %}
   </table></div>
-  <p class="table-note">Figures refresh about once a minute. Expected operations use Certicom’s 2009 estimates. {% if imported %}ECC2K-130's points include the {{ "{:,}".format(imported) }} imported from the earlier run; runs and queue cover this gateway only. {% endif %}A solved challenge is done: its published result closes it, and the test runs stored here do not change that. Solve dates and names are from section 6.1 of Certicom's 2009 challenge document. Machine-readable data: <a href="/v1/status">/v1/status</a>.</p>
+  <p class="table-note">Figures refresh about once a minute. Progress is estimated from stored points against the expected work of the active walk. A published result marks a challenge solved regardless of local test runs.</p>
   </div>
 </section>
 
@@ -165,39 +131,18 @@
 </section>
 {% endif %}
 
-<section class="section" id="verification">
-  <div class="section-head"><h2>Verification and queue health</h2><p class="muted">Individual point checks and sampled replay are different checks.</p></div>
-  <p class="table-note digest-note">This screen is too narrow for every column. Open a challenge for replay, queue age and the last successful check.</p>
-  <div class="table-wrap wide" tabindex="0"><table class="digest">
-    <thead><tr><th>Challenge</th><th>Individual checks / indexed points</th><th class="col-l">Retired protocol 1: sampled / indexed batches</th><th class="col-s">Failed or quarantined batches</th><th class="col-l">Oldest awaiting processing</th><th class="col-l">Last successful check</th></tr></thead>
-    <tbody>{% for row in open_rows %}{% set check = row.verification %}
-      <tr><th><a href="/challenges/{{ row.id }}">{{ row.name }}</a></th>
-        <td>{{ "{:,}".format(check.individually_verified_points) if check.individually_verified_points is not none else "Unavailable" }} / {{ "{:,}".format(check.individually_indexed_points) if check.individually_indexed_points is not none else "Unavailable" }}</td>
-        <td class="col-l">{% if check.sampled_batches is not none %}{{ check.sampled_batches }} / {{ check.legacy_indexed_batches }}<br><small>{{ check.unsampled_batches }} not selected for replay; {{ check.unverified_batches }} unresolved</small>{% else %}Not applicable{% endif %}</td>
-        <td class="col-s">{{ check.failed_batches }}</td>
-        <td class="col-l">{{ check.oldest_pending_at|isoago if check.oldest_pending_at else "No batches waiting" }}</td>
-        <td class="col-l">{{ check.last_checked_at|isoago if check.last_checked_at else "No successful check recorded" }}</td>
-      </tr>{% endfor %}</tbody>
-  </table></div>
-  <p class="table-note">Every protocol 2 point is checked individually. Batches archived from the retired protocol 1 (ECC2K-130 sigma) were checked by replaying a sample, not every point or iteration. Unresolved batches reached a replay timeout or error: they remain archived but are not indexed or queued for automatic retry and need operator review. {% if imported %}The {{ "{:,}".format(imported) }} imported points are stored separately; archive audit counts are unavailable here.{% endif %} Reserved uploads have not reached verification yet. Queue age includes checks and indexing still waiting, excludes unresolved batches, and is not a failure diagnosis.</p>
-</section>
 <section class="section two" id="reading">
   <div>
-    <h2>Reading these numbers</h2>
-    {{ names.key() }}
-    <p class="muted">A point is counted once it is stored. {% if v2 %}Protocol 2 points are also checked one by one against the curve before they enter collision search; {% endif %}ECC2K-130 points from the original worker are checked by replaying sampled batches.</p>
-    <p class="muted">Each distinguished point (DP) stands for the average walk length between two of them, so estimated work is points times that length. On the ECC2K-130 walk that is 2<sup>28.4</sup> at DP32, where DP32 means the x-coordinate has Hamming weight 32 or less. DP30 and DP34 runs use their own stored thresholds. The all-curve walk uses 2<sup>t</sup> for a threshold of t zero bits. The percentage compares that with the expected work of the walk being run. For ECC2K-130 that is Certicom's figure. The all-curve walk does not yet use the negation or Frobenius maps, so it expects √2 times Certicom's figure on most curves and √(2m) times on Koblitz curves over GF(2<sup>m</sup>). ECC2K-130's figures include the points imported from the earlier private run: they walk the same function and count toward the same collision. It is an estimate from point counts, not a count of verified steps.</p>
-    <p class="muted">Rho is a random search, so 100% is not a finish line: a collision can arrive earlier or later. "Collision odds" is the probability that one would have appeared by now, 1 − e<sup>−π/4·x²</sup> for work fraction x (<a href="/algorithms#estimate">details</a>). Points per hour is averaged over the last {{ snapshot.rate_window_hours if snapshot else 24 }} hours because workers upload in large batches.</p>
-    {% if imported %}
-    <p class="muted">Point totals include {{ "{:,}".format(imported) }} distinct DP32 points from the earlier private ECC2K-130 run{% if snapshot.historical_imported_at %}, last loaded {{ snapshot.historical_imported_at[:10] }}{% endif %}. Every new public point is matched against them. Runs and queue depth count this gateway only.</p>
-    {% else %}
-    <p class="muted">Counts cover this gateway only. The earlier private ECC2K-130 run's 338,034,791 distinct DP32 points were imported on 17 October 2026, and every new public point is matched against them.</p>
-    {% endif %}
+    <p class="kicker">Reading progress</p>
+    <h2>Progress is an estimate, not a countdown.</h2>
+    <p class="muted">Pollard rho is random: a collision can arrive before or after 100%. The percentage translates stored distinguished points into their estimated share of the expected search work.</p>
+    <p><a href="/algorithms#estimate">How the estimate is calculated</a> <span aria-hidden="true">→</span></p>
   </div>
-  <div class="panel">
-    <h3>Add a worker</h3>
-    <p class="muted">{% if v2 %}A Linux box with Docker, a Mac, a Windows PC or a rented GPU will do, on CPU or GPU, as long as it keeps its data directory and has outbound HTTPS.{% else %}Any Linux host with an NVIDIA GPU, Docker, persistent storage and outbound HTTPS will do: a workstation, Modal, RunPod or a cloud VM.{% endif %}</p>
-    <div class="actions"><a class="button" href="/install">Install a worker</a><a class="button ghost" href="{% if request.session.get('github_id') %}/dashboard{% else %}/auth/github{% endif %}">{% if request.session.get('github_id') %}Open your dashboard{% else %}Sign in with GitHub{% endif %}</a></div>
+  <div>
+    <p class="kicker">Join the search</p>
+    <h2>Put your hardware to work.</h2>
+    <p class="muted">Use a CPU, NVIDIA GPU, or Apple GPU. The worker resumes from its local checkpoint and reports useful points automatically.</p>
+    <div class="actions"><a class="button" href="/install">Install a worker</a></div>
   </div>
 </section>
 </div>

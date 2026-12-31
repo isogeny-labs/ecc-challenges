@@ -123,7 +123,8 @@ def test_catalog_site_status_and_fail_closed_registration():
         page = client.get("/status")
         assert page.status_code == 200
         assert b"Live status" in page.content
-        assert b"2.0e18" in page.content
+        assert b"5.96%" in page.content
+        assert b"Verification and queue health" not in page.content
         assert b"2<sup>60.8</sup>" in page.content and page.content.count(b'role="progressbar"') == 1
         card = page.text.split('aria-label="ECC2K-130 progress"', 1)[1].split("</article>", 1)[0]
         assert "338,034,801 points" in card
@@ -170,6 +171,24 @@ def test_html_errors_robots_and_share_metadata():
         assert signed_out.status_code == 401 and b"/auth/github" in signed_out.content
         robots = client.get("/robots.txt")
         assert robots.status_code == 200 and "Disallow: /dashboard" in robots.text
+
+
+def test_public_navigation_and_status_keep_operator_details_out_of_the_primary_ui():
+    with TestClient(application(), base_url="https://ecc-challenges.com") as client:
+        home = client.get("/").text
+        status = client.get("/status").text
+        header = home.split('<header class="site-header">', 1)[1].split("</header>", 1)[0]
+
+        for label in ("Challenges", "Contribute", "Leaderboard"):
+            assert f">{label}</a>" in header
+        for label in ("Algorithms", "Status", "Docs", "Take part"):
+            assert f">{label}</a>" not in header
+
+        assert "Verification and queue health" not in status
+        assert "Failed or quarantined batches" not in status
+        assert "Oldest awaiting processing" not in status
+        assert "operator review" not in status
+        assert "Progress is an estimate, not a countdown." in status
 
 
 def test_work_is_estimated_from_stored_points_as_powers_of_two():
@@ -232,7 +251,7 @@ def test_algorithms_page_surveys_the_attacks_and_explains_the_walk_and_kernels()
             body = client.get(path).text
             assert "/pollard-rho" not in body and "/algorithms" in body, path
         home = client.get("/").text
-        assert ">Algorithms</a>" in home and ">Pollard rho</a>" not in home
+        assert 'href="/algorithms">How it works</a>' in home and ">Pollard rho</a>" not in home
     with TestClient(application(FakeDB(historical=errors.InsufficientPrivilege("denied")))) as client:
         assert client.get("/algorithms").status_code == 200
 
@@ -347,8 +366,9 @@ def test_status_page_counts_imported_points_in_one_combined_total():
         # One combined figure; the public/uploaded split is not shown.
         assert "338,034,801" in page
         assert "imported ·" not in page and "uploaded here" not in page
-        assert "last loaded 2026-10-17" in page
-        assert "338,034,801" in client.get("/").text
+        assert "last loaded 2026-10-17" not in page
+        assert "Verification and queue health" not in page
+        assert "338,034,801" not in client.get("/").text
 
 
 def test_status_page_keeps_working_when_import_totals_are_unreadable():
@@ -359,7 +379,8 @@ def test_status_page_keeps_working_when_import_totals_are_unreadable():
         assert status.json()["campaigns"][6]["historical_points"] is None
         page = client.get("/status").text
         assert ">10<small>stored durably</small>" in page
-        assert "Counts cover this gateway only." in page
+        assert "Counts cover this gateway only." not in page
+        assert "Failed or quarantined batches" not in page
 
 
 def test_one_line_installers_are_served_as_text():

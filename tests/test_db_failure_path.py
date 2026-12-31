@@ -149,7 +149,7 @@ def test_a_stale_snapshot_is_labelled_as_stored_on_the_page_and_in_the_api():
     assert page.status_code == 200
     assert "stored figures from" in page.text
     assert "last stored reading" in page.text
-    assert "338,034,791" in page.text, "the figures themselves are still shown"
+    assert "338,034,801" in page.text, "the combined stored figure is still shown"
 
     assert api.status_code == 200
     body = api.json()

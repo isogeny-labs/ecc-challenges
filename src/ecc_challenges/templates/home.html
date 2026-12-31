@@ -50,12 +50,7 @@
     @media (max-width:355px){.catalogue-tools a{display:none}}
 {% endblock %}
 {% block content %}
-{% set open_rows = snapshot.campaigns|selectattr("received_points", "ne", none)|list if snapshot else [] %}
-{% set imported = (snapshot.total_historical_points or 0) if snapshot else 0 %}
-{% set k130_row = snapshot.campaigns|selectattr("id", "equalto", "ecc2k-130")|first if snapshot else none %}
-{% set flagship = (k130_row.including_historical or k130_row) if k130_row else none %}
 {% set unsolved = challenges|rejectattr("solved_in_2009")|list|length %}
-{% set accepting = open_rows|rejectattr("solved_in_2009")|list|length %}
 {% set max_bits = challenges|map(attribute="field_bits")|max %}
 <section id="campaigns">
   <h1 id="catalogue-title"><em>Certicom</em> elliptic curve challenges</h1>
@@ -70,7 +65,7 @@
   </p>
   <div class="catalogue-tools">
     <div class="catalogue-filters" role="radiogroup" aria-label="Filter challenges">
-      {% for key, label, count in [('all', 'All', challenges|length), ('unsolved', 'Unsolved', unsolved), ('solved', 'Solved', challenges|length - unsolved)] %}
+      {% for key, label, count in [('unsolved', 'Unsolved', unsolved), ('all', 'All', challenges|length), ('solved', 'Solved', challenges|length - unsolved)] %}
       <label><input type="radio" name="show" value="{{ key }}"{% if loop.first %} checked{% endif %}>
         {{ label }} <span>({{ count }})</span>
       </label>
@@ -118,62 +113,18 @@
   {{ names.key() }}
 </section>
 
-<dl class="stats" aria-label="Project figures">
-  <div class="stat"><dt>Open challenges</dt><dd>{{ accepting if snapshot else "—" }}
-    <small>{% if snapshot %}of {{ unsolved }} unsolved challenges{% else %}Live count unavailable{% endif %}</small></dd></div>
-  <div class="stat progress-summary"><dt>ECC2K-130 progress</dt><dd>{{ work.summary(k130_row) }}</dd></div>
-  <div class="stat"><dt>Archived points</dt><dd>{% if snapshot %}{{ "{:,}".format(snapshot.total_archived_points + imported) }}{% else %}—{% endif %}<small>{% if imported %}incl. {{ "{:,}".format(imported) }} from the earlier run{% else %}distinguished points stored{% endif %}</small></dd></div>
-  <div class="stat"><dt>Active runs</dt><dd>{% if snapshot %}{{ "{:,}".format(open_rows|sum(attribute="recent_runs_24h")) }}{% else %}—{% endif %}<small>seen in the last 24 hours</small></dd></div>
-</dl>
-
-<section class="section" id="how">
-  <div class="section-head"><h2>How to take part</h2><p class="muted">{% if multicurve_enabled %}Three steps. The <a href="/install">install page</a> has the command for each system.{% else %}About ten minutes if Docker and the NVIDIA Container Toolkit are already installed.{% endif %}</p></div>
-  {% if multicurve_enabled %}
-  <ul class="setup-options" aria-label="Worker setup guides">
-    <li><a href="/install#linux"><strong>Linux</strong><span>One command, CPU or NVIDIA GPU; or Docker</span></a></li>
-    <li><a href="/install#macos"><strong>macOS</strong><span>One command, GPU through Metal</span></a></li>
-    <li><a href="/install#windows"><strong>Windows</strong><span>One PowerShell command, x64 or ARM64</span></a></li>
-  </ul>
-  {% endif %}
-  <ol class="steps">
-    <li><h3>Get a key</h3><p>Sign in with GitHub and create an API key. You can revoke it at any time.</p></li>
-    <li><h3>Start the worker</h3><p>{% if multicurve_enabled %}Run the one-line installer for your system from the <a href="/install">install page</a>, or let a <a href="/docs/agents">coding agent</a> do it.{% else %}Use the <code>docker run</code> command shown on your dashboard. It runs on a local GPU, Modal, RunPod or any host with persistent storage.{% endif %}</p></li>
-    <li><h3>Points are checked</h3><p>The worker uploads distinguished points. The server checks them, stores them and compares them with every other worker's points.</p></li>
-  </ol>
-</section>
-
-<section class="section two" id="method">
+<section class="section two" id="how">
   <div>
-    <h2>How the search works</h2>
-    <p>Each challenge gives a curve, a base point G and a target point Q. The goal is the integer d with Q = dG. No published attack on these curves beats a square-root search, so the project runs one: a pseudo-random walk where every point is a known combination aG + bQ. When two walks reach the same point, the two combinations give d.</p>
-    <p>Storing every step is impossible, so workers report only <em>distinguished points</em>: points with a rare property that is cheap to test, such as a low Hamming weight on ECC2K-130. Two walks that meet stay together and reach the same next distinguished point, so the server only has to compare those.</p>
-    {% set k130 = challenges|selectattr("id", "equalto", "ecc2k-130")|first %}
-    <p class="note">Expected work for ECC2K-130 is about {{ k130.estimated_operations_log2|pow2 }} curve operations ({{ k130.estimated_operations_2009 }}, Certicom's 2009 estimate).{% if flagship and flagship.estimated_work_log2 is not none %} The points stored so far, including the earlier private run's, represent about {{ flagship.estimated_work_log2|pow2 }} of them.{% endif %} At the 15.4 billion steps a second recorded for one RTX PRO 6000, that is about four GPU-years.</p>
-    <p><a href="/algorithms">Every known ECDLP algorithm, why none of them beats this one here, and how the GPU kernels make each step cheap</a></p>
+    <p class="kicker">Contribute spare compute</p>
+    <h2>Pick a challenge. Start a worker.</h2>
+    <p class="muted">The installer chooses a supported CPU or GPU backend, keeps a local checkpoint, and uploads useful points in the background.</p>
+    <div class="actions"><a class="button" href="/install">Install a worker</a><a class="button ghost" href="{% if request.session.get('github_id') %}/dashboard{% else %}/auth/github{% endif %}">{% if request.session.get('github_id') %}Open dashboard{% else %}Sign in with GitHub{% endif %}</a></div>
   </div>
-  <div class="panel">
-    <h3>What gets checked</h3>
-    <ul class="plain">
-      {% if multicurve_enabled %}<li>Every uploaded point is checked against the curve equation and its stated relation R = aG + bQ before it is indexed.</li>{% endif %}
-      <li>{% if multicurve_enabled %}ECC2K-130 workers on the original walk: one record from the{% else %}One record from the{% endif %} first batch of every run is replayed independently. Later batches are sampled at random, 1 in 128.</li>
-      <li>A failed replay suspends the run, revokes its key and removes its points from collision search.</li>
-      <li>Any collision is recomputed from both trails, and the resulting d is checked against the published Q before it is reported.</li>
-    </ul>
-    <p class="note">Raw uploads and check results are kept so the work can be audited later.</p>
-  </div>
-</section>
-
-<section class="section two" id="code">
   <div>
-    <h2>Work on the code</h2>
-    <p>The website, worker, verifier and infrastructure are in one public repository. Faster kernels, independent checks of the verifier and reviews of the protocol are all useful.</p>
-    <div class="actions"><a class="button ghost" href="/docs/project">Project overview</a></div>
+    <p class="kicker">Why trust the totals?</p>
+    <h2>Work is checked before it counts.</h2>
+    <p class="muted">New points are validated independently before they enter collision search. A candidate result is recomputed and checked against the published challenge.</p>
+    <p><a href="/algorithms#checks">Read the verification design</a> <span aria-hidden="true">→</span></p>
   </div>
-  <ul class="links">
-    <li><a href="/docs/contributing">Contributing guide</a><br><span class="note">Local setup, tests and what a good pull request looks like.</span></li>
-    <li><a href="/docs/problems">Open problems</a><br><span class="note">Known gaps before the search can scale up.</span></li>
-    <li><a href="/docs/running-a-worker">Running a worker</a><br><span class="note">Every recipe in full: Compose, Kubernetes, systemd, Podman, Slurm and Modal.</span></li>
-    <li><a href="/help">Help</a><br><span class="note">Common worker errors, keys and checkpoints.</span></li>
-  </ul>
 </section>
 {% endblock %}

@@ -69,15 +69,15 @@ test('the catalogue opens on readable rows and filters by status from the keyboa
   await page.goto(origin + '/');
   const board = page.getByRole('region', {name: /Certicom elliptic curve challenges/});
   const rows = board.locator('a.name:visible');
-  await expect(rows).toHaveCount(24);
+  await expect(rows).toHaveCount(14);
   await expect(rows.nth(3)).toBeInViewport({ratio: 1});
   await expect(board.locator('.row-status a').first()).toBeInViewport({ratio: 1});
   expect(await board.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 
-  await page.getByRole('radio', {name: 'All (24)'}).focus();
+  await page.getByRole('radio', {name: 'Unsolved (14)'}).focus();
   await page.keyboard.press('ArrowRight');
-  await expect(rows).toHaveCount(14);
-  await expect(board.locator('a.name[href^="/results/"]:visible')).toHaveCount(0);
+  await expect(rows).toHaveCount(24);
+  await expect(board.locator('a.name[href^="/results/"]:visible')).toHaveCount(10);
   await page.keyboard.press('ArrowRight');
   await expect(rows).toHaveCount(10);
   await expect(board.locator('a.name[href^="/results/"]:visible')).toHaveCount(10);
@@ -101,22 +101,20 @@ test('menu and documentation links work with a keyboard', async ({page}) => {
   expect(page.unexpected).toEqual([]);
 });
 
-test('status keeps the selected columns when the table refreshes', async ({page}) => {
+test('status keeps public progress readable and operator details private', async ({page}) => {
   await page.goto(origin + '/status');
   const table = page.locator('#status-live .board-wrap');
   const first = table.locator('tr.open').first();
   await expect(first.locator('.row-status')).toBeInViewport();
+  await expect(first.locator('[data-label="Active 24 h"]')).toBeVisible();
   expect(await table.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  await page.getByRole('radio', {name: 'Overview'}).focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(first.locator('[data-label="Runs"]')).toBeVisible();
-  await expect(first.locator('.row-status')).toBeHidden();
-  expect(await table.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect(page.getByText('Verification and queue health')).toHaveCount(0);
+  await expect(page.getByText('Failed or quarantined batches')).toHaveCount(0);
   await table.evaluate(el => el.setAttribute('data-before-refresh', 'true'));
   await page.getByRole('button', {name: 'Refresh now'}).click();
   await expect(table).not.toHaveAttribute('data-before-refresh', 'true');
-  await expect(page.getByRole('radio', {name: 'Activity'})).toBeChecked();
-  await expect(first.locator('[data-label="Runs"]')).toBeVisible();
+  await expect(first.locator('.row-status')).toBeVisible();
+  await expect(first.locator('[data-label="Active 24 h"]')).toBeVisible();
   expect(page.unexpected).toEqual([]);
 });
 
