@@ -551,6 +551,19 @@ impl FpCtx {
     #[inline]
     pub fn mul(&self, a: &U512, b: &U512) -> U512 {
         let l = self.limbs;
+        if l == 1 {
+            // Single-limb Montgomery (CIOS unrolled): 2 u128 multiplies and
+            // one conditional subtract, no 8-limb U512 traffic.
+            let p0 = self.p.0[0];
+            let t = a.0[0] as u128 * b.0[0] as u128;
+            let m = (t as u64).wrapping_mul(self.n0_inv);
+            let (s, carry) = t.overflowing_add(m as u128 * p0 as u128);
+            let mut r = (s >> 64) as u64;
+            if carry || r >= p0 {
+                r = r.wrapping_sub(p0);
+            }
+            return U512([r, 0, 0, 0, 0, 0, 0, 0]);
+        }
         let mut t = [0u64; 10];
         for i in 0..l {
             let ai = a.0[i] as u128;
