@@ -176,7 +176,8 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
     database = db or Database(settings.database_url)
     if storage is None:
         s3 = boto3.client("s3", region_name=settings.region, config=Config(signature_version="s3v4"))
-        sqs = boto3.client("sqs", region_name=settings.region)
+        from .redis_queue import queue_client
+        sqs = queue_client(settings)
         storage = Storage(s3, sqs, settings.bucket, settings.stream_id)
     service = Service(database, storage, settings)
     multicurve_enabled = getattr(settings, "multicurve_enabled", False)
