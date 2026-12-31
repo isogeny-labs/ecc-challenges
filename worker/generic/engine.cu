@@ -275,13 +275,28 @@ template<typename T> struct DeviceBuffer {
     DeviceBuffer(const DeviceBuffer&) = delete;
     DeviceBuffer& operator=(const DeviceBuffer&) = delete;
 };
+// Best-effort stack limit raise: on memory-tight shared GPUs the driver's
+// per-thread stack reservation can fail with OOM even when plenty of device
+// memory is free. Fall back through smaller limits and finally keep the
+// current one; the kernel launch itself will report a real stack shortfall.
+inline void cuda_raise_stack_limit(std::size_t wanted) {
+    for (std::size_t size : {wanted, wanted / 2, wanted / 4}) {
+        if (size == 0) break;
+        if (cudaDeviceSetLimit(cudaLimitStackSize, size) == cudaSuccess) return;
+        cudaGetLastError(); // clear the error for the next attempt
+    }
+    std::size_t current = 0;
+    cudaDeviceGetLimit(&current, cudaLimitStackSize);
+    std::cerr << "engine: CUDA stack limit raise to " << wanted
+              << " failed; keeping " << current << '\n';
+}
+
 void run_cuda(const Job& job, std::vector<State>& states,
               std::vector<int>& errors) {
     int count = 0;
     cuda_check(cudaGetDeviceCount(&count), "CUDA device discovery");
     require(count > 0, "no CUDA device is available");
-    cuda_check(cudaDeviceSetLimit(cudaLimitStackSize, 8192),
-               "CUDA stack limit");
+    cuda_raise_stack_limit(8192);
     DeviceBuffer<Job> device_job(1);
     DeviceBuffer<State> device_states(job.lanes);
     DeviceBuffer<int> device_errors(job.lanes);
@@ -335,8 +350,7 @@ void run_cuda_fast_field(const Job& job, const JobExt& ext, std::vector<State>& 
         const int requested = std::atoi(value);
         if (requested == 8 || requested == 16) k = requested;
     }
-    cuda_check(cudaDeviceSetLimit(cudaLimitStackSize, k >= 16 ? 32768 : 8192),
-               "CUDA stack limit");
+    cuda_raise_stack_limit(k >= 16 ? 32768 : 8192);
     DeviceBuffer<typename FD::C> device_ctx(1);
     DeviceBuffer<f131::Entry<FD>> device_table(walk.table.size());
     DeviceBuffer<f131::Params> device_params(1);
