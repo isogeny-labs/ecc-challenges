@@ -85,12 +85,20 @@ walk_kernel(const Job* job, State* states, int* errors) {
 
 // Split variants: one kernel inlining both walks tops out at 255 registers
 // (12.5% occupancy), and a v2-only job still pays the negation walk's
-// register pressure. walk_kernel_v2 inlines just the adding walk; the
-// negation walk keeps the combined kernel above.
+// register pressure. walk_kernel_v2 inlines just the adding walk (200
+// registers, 800B stack on sm_120) and stages the 6560-byte job (curve
+// constants plus the 32-jump table every step reads) in shared memory
+// instead of re-reading it from L2 on every transition.
 __global__ void walk_kernel_v2(const Job* job, State* states, int* errors) {
+    __shared__ alignas(16) char shared_job[sizeof(Job)];
+    static_assert(sizeof(Job) % 16 == 0, "job copy uses 16-byte words");
+    for (std::uint32_t i = threadIdx.x; i < sizeof(Job) / 16; i += blockDim.x)
+        reinterpret_cast<uint4*>(shared_job)[i] = reinterpret_cast<const uint4*>(job)[i];
+    __syncthreads();
+    const Job& j = *reinterpret_cast<const Job*>(shared_job);
     const std::uint32_t index = blockIdx.x * blockDim.x + threadIdx.x;
-    if (index < job->lanes)
-        errors[index] = walk_lane(*job, states[index], job->steps_per_round);
+    if (index < j.lanes)
+        errors[index] = walk_lane(j, states[index], j.steps_per_round);
 }
 #endif
 
