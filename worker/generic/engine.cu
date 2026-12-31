@@ -66,11 +66,11 @@ std::string fast_metal_source(bool soft_mul32 = false);
 #endif
 
 #ifdef __CUDACC__
-// Optional occupancy cap: 255-register builds leave an SM with only two
-// 128-thread blocks. ECC_WALK_MIN_BLOCKS=6 costs ~10KB of spills per thread
-// (slower: 13.7 -> 10.8 Msteps/s on sm_120); 0 keeps the compiler's choice.
+// Occupancy caps were measured on sm_120 (RTX PRO 6000, koblitz-41 walk):
+// ECC_WALK_MIN_BLOCKS=6 spills ~10KB/thread (13.7 -> 10.8 Msteps/s) and 3
+// is within noise of the compiler default, so the default is 0 (no bound).
 #ifndef ECC_WALK_MIN_BLOCKS
-#define ECC_WALK_MIN_BLOCKS 3
+#define ECC_WALK_MIN_BLOCKS 0
 #endif
 #if ECC_WALK_MIN_BLOCKS > 0
 __global__ void __launch_bounds__(128, ECC_WALK_MIN_BLOCKS)
