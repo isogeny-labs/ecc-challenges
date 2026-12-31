@@ -173,7 +173,7 @@ fn pow_mod(base: U512, exp: &U512, m: &U512) -> U512 {
     acc
 }
 
-fn pow_mod64(mut base: u64, exp: &U512, m: u64) -> u64 {
+fn pow_mod64(base: u64, exp: &U512, m: u64) -> u64 {
     let mut acc = 1u64;
     for i in (0..exp.bit_len()).rev() {
         acc = mul_mod64(acc, acc, m);
@@ -436,7 +436,7 @@ fn pollard_rho64(n: u64, rng: &mut Rng) -> u64 {
     if n & 1 == 0 {
         return 2;
     }
-    let mut gcd64 = |a: u64, b: u64| -> u64 {
+    let gcd64 = |a: u64, b: u64| -> u64 {
         let (mut a, mut b) = (a, b);
         while b != 0 {
             let r = a % b;
@@ -723,7 +723,7 @@ fn finish(
     modulus: U512,
     a: U512,
     b: U512,
-    q: U512,
+    _q: U512,
     n: U512,
     order_e: U512,
     seed: u64,
@@ -731,8 +731,10 @@ fn finish(
 ) -> (Instance, U512) {
     let is_binary = kind != "prime";
     let (h, _) = div_rem(&order_e, &n);
-    // find a point whose order is divisible by n
-    let (mord, g) = loop {
+    // E is known and n is prime with n^2 > E, so n never divides h; thus
+    // G = h*P has order n whenever n divides ord(P), checked with a single
+    // scalar multiplication instead of a full BSGS per candidate.
+    let g = loop {
         let pt = if is_binary {
             let gf = Gf2mCtx::new(bits, modulus).unwrap();
             random_point_binary(bits, &a, &b, &gf, rng)
@@ -741,19 +743,11 @@ fn finish(
         };
         let Some(pt) = pt else { continue };
         let Some(ctx) = probe_ctx(is_binary, bits, modulus, a, b, &pt) else { continue };
-        let Some(mord) = point_order(&ctx, &pt, &q, rng) else { continue };
-        if !div_rem(&mord, &n).1.is_zero() {
-            continue;
+        let Some(g) = ctx.mul_raw(h, Some(pt)) else { continue };
+        if ctx.mul_raw(n, Some(g)).is_none() {
+            break g;
         }
-        let (cofactor, _) = div_rem(&mord, &n);
-        let Some(g) = ctx.mul_raw(cofactor, Some(pt)) else { continue };
-        // sanity: n*G must be the identity
-        if ctx.mul_raw(n, Some(g)).is_some() {
-            continue;
-        }
-        break (mord, g);
     };
-    let _ = mord;
     let ctx = probe_ctx(is_binary, bits, modulus, a, b, &g).unwrap();
     // planted secret
     let k = loop {

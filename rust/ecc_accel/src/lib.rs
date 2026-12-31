@@ -901,7 +901,6 @@ impl Gf2mCtx {
     }
 
     #[inline]
-    #[inline]
     fn mul_narrow(&self, a: &U512, b: &U512) -> U512 {
         let m = self.bits;
         let mut prod = clmul64(a.0[0], b.0[0]);
