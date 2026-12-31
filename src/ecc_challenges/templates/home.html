@@ -2,7 +2,7 @@
 {% block title %}ECC Challenges · Join the Certicom search{% endblock %}
 {% block description %}Explore the original Certicom elliptic curve challenges and contribute compute to the open search.{% endblock %}
 {% block page_styles %}
-  .home-hero{background:#222b31;color:#fff;margin:0;padding:56px;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(230px,.75fr);gap:48px;align-items:end;border-radius:8px}
+  .home-hero{background:#222b31;color:#fff;margin:0;padding:46px 52px;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(230px,.75fr);gap:42px;align-items:end;border-radius:8px}
   .home-hero h1{font-size:clamp(2.5rem,6vw,4.4rem);line-height:1.02;max-width:12ch;margin:0 0 22px;color:#fff}
   .home-hero .kicker{color:#ffb3a5;text-transform:uppercase;letter-spacing:.13em}
   .home-hero p{color:#e2e8e8;max-width:55ch}
@@ -11,7 +11,7 @@
   .hero-aside{border-top:2px solid #ffb3a5;padding-top:18px;color:#e2e8e8}
   .hero-aside strong{display:block;color:#fff;font:500 2.4rem/1.1 var(--serif);margin-bottom:8px}
   .hero-aside p{font-size:.9rem;margin:0}
-  .home-intro{margin:46px 0 28px;display:flex;align-items:end;justify-content:space-between;gap:24px}
+  .home-intro{margin:34px 0 20px;display:flex;align-items:end;justify-content:space-between;gap:24px}
   .home-intro h2{margin:0;max-width:21ch}
   .home-intro p{margin:0;max-width:34ch}
   .home-filters{display:flex;gap:22px;border-bottom:1px solid var(--line);margin:0 0 20px}
@@ -21,20 +21,25 @@
   .home-filters label:has(:focus-visible){outline:2px solid var(--accent);outline-offset:3px}
   #campaigns:has([value=unsolved]:checked) .solved-card,#campaigns:has([value=solved]:checked) .unsolved-card{display:none}
   .challenge-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-  .challenge-card{display:flex;flex-direction:column;min-height:164px;border:1px solid var(--line);border-radius:7px;padding:18px;color:var(--ink);text-decoration:none;background:var(--surface);transition:border-color .15s,transform .15s}
+  .challenge-card{display:flex;flex-direction:column;min-height:136px;border:1px solid var(--line);border-radius:7px;padding:18px;color:var(--ink);text-decoration:none;background:var(--surface);transition:border-color .15s,transform .15s}
   .challenge-card:hover{border-color:var(--accent);transform:translateY(-2px)}
-  .challenge-card.featured{border-color:var(--accent);background:var(--accent-soft)}
+  .challenge-card.featured{grid-column:1/-1;min-height:116px;border-color:var(--accent);background:var(--accent-soft);display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px 24px}
+  .challenge-card.featured .card-top{grid-column:1;grid-row:1}
+  .challenge-card.featured .card-kind{grid-column:1;grid-row:2;margin:0}
+  .challenge-card.featured .card-bottom{grid-column:2;grid-row:1/3;display:block;border:0;padding:0;margin:0;text-align:right}
+  .challenge-card.featured .card-bottom span,.challenge-card.featured .card-bottom b{display:block}
+  .challenge-card.featured .card-bottom b{font-size:1rem;margin-top:5px}
   .challenge-card .card-top{display:flex;justify-content:space-between;gap:12px;align-items:start}
   .challenge-card strong{font:600 1.3rem/1.2 var(--sans);letter-spacing:-.03em}
   .challenge-card .card-arrow{font-size:1.2rem;color:var(--accent)}
   .challenge-card .card-kind{color:var(--muted);font-size:.9rem;margin:7px 0 auto}
   .challenge-card .card-bottom{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px 10px;align-items:end;font-size:.82rem;color:var(--muted);border-top:1px solid var(--line);padding-top:12px;margin-top:18px}
-  .challenge-card .card-bottom b{color:var(--ink);font-weight:600}
+  .challenge-card .card-bottom b{color:var(--muted);font-weight:500}
   .challenge-card.featured .card-bottom b{color:var(--ok)}
   .home-note{font-size:.85rem;color:var(--muted);margin:18px 0 0}
   .home-next{display:grid;grid-template-columns:1fr 1fr;gap:50px}
-  @media(max-width:740px){.home-hero{grid-template-columns:1fr;gap:28px;padding:42px 30px}.hero-aside{max-width:45ch}.challenge-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.home-intro{display:block}.home-intro p{margin-top:10px}.home-next{gap:24px}}
-  @media(max-width:500px){.home-hero{padding:32px 22px}.home-filters{gap:12px}.home-filters label{font-size:.88rem}.challenge-grid,.home-next{grid-template-columns:1fr}.challenge-card{min-height:135px}.home-intro{margin-top:34px}}
+  @media(max-width:740px){.home-hero{grid-template-columns:1fr;gap:20px;padding:34px 30px}.hero-aside{max-width:45ch}.challenge-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.home-intro{display:block}.home-intro p{margin-top:10px}.home-next{gap:24px}}
+  @media(max-width:500px){.home-hero{padding:28px 22px}.home-hero h1{font-size:2.35rem}.home-hero .actions{margin-top:18px}.hero-aside strong{font-size:1.8rem}.home-filters{gap:12px}.home-filters label{font-size:.88rem}.challenge-grid,.home-next{grid-template-columns:1fr}.challenge-card{min-height:118px}.challenge-card.featured{display:flex;gap:0}.challenge-card.featured .card-kind{margin:7px 0 auto}.challenge-card.featured .card-bottom{display:flex;text-align:left;border-top:1px solid var(--line);padding-top:12px;margin-top:18px}.challenge-card.featured .card-bottom span,.challenge-card.featured .card-bottom b{display:inline}.home-intro{margin-top:28px}}
   @media(prefers-reduced-motion:reduce){.challenge-card{transition:none}.challenge-card:hover{transform:none}}
 {% endblock %}
 {% block content %}
@@ -50,7 +55,7 @@
   </div>
   <div class="hero-aside">
     <strong>{{ accepting.count if snapshot else "—" }} accepting work</strong>
-    <p>of {{ unsolved }} unsolved challenges. Each contribution joins a search whose candidate result is independently checked.</p>
+    <p>of {{ unsolved }} unsolved challenges.</p>
     {% if snapshot and snapshot.as_of %}<p class="snapshot-note">Project figures as of <time datetime="{{ snapshot.as_of }}">{{ snapshot.as_of[:16].replace("T", " ") }} UTC</time>.</p>
     {% elif not snapshot %}<p class="snapshot-note">Live figures are unavailable. Challenge details remain available below.</p>{% endif %}
   </div>
@@ -69,7 +74,7 @@
       <a class="challenge-card {{ 'solved-card' if challenge.solved_in_2009 else 'unsolved-card' }}{% if is_open %} featured{% endif %}" href="/{{ 'results' if challenge.solved_in_2009 else 'challenges' }}/{{ challenge.id }}">
         <span class="card-top"><strong>{{ challenge.public().name }}</strong><span class="card-arrow" aria-hidden="true">↗</span></span>
         <span class="card-kind">{{ challenge.curve_label }}</span>
-        <span class="card-bottom"><span>{{ challenge.field_bits }}-bit field · {{ level_labels[challenge.level] }}</span><b>{% if challenge.solved_in_2009 %}Solved{% elif is_open %}Accepting work{% elif snapshot %}Not open yet{% else %}Status unavailable{% endif %}</b></span>
+        <span class="card-bottom"><span>{{ challenge.field_bits }}-bit field · {{ level_labels[challenge.level] }}</span><b>{% if challenge.solved_in_2009 %}Solved{% elif is_open %}Accepting work{% elif snapshot %}Reference only{% else %}Status unavailable{% endif %}</b></span>
       </a>
     {% endfor %}
   </div>
