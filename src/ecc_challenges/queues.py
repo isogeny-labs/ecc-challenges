@@ -628,7 +628,8 @@ def main() -> None:
                   pool_timeout_s=30.0)
     db.open()
     s3 = boto3.client("s3", region_name=settings.region, config=Config(signature_version="s3v4"))
-    sqs = boto3.client("sqs", region_name=settings.region)
+    from .redis_queue import queue_client
+    sqs = queue_client(settings)
     worker = QueueWorker(db, Storage(s3, sqs, settings.bucket, settings.stream_id), settings, sqs)
     if settings.multicurve_enabled or settings.multicurve_canary_keys:
         from .multicurve.archive import Archive
