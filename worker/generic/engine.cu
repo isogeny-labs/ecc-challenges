@@ -82,6 +82,16 @@ walk_kernel(const Job* job, State* states, int* errors) {
     if (index < job->lanes)
         errors[index] = walk_lane_any(*job, states[index], job->steps_per_round);
 }
+
+// Split variants: one kernel inlining both walks tops out at 255 registers
+// (12.5% occupancy), and a v2-only job still pays the negation walk's
+// register pressure. walk_kernel_v2 inlines just the adding walk; the
+// negation walk keeps the combined kernel above.
+__global__ void walk_kernel_v2(const Job* job, State* states, int* errors) {
+    const std::uint32_t index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index < job->lanes)
+        errors[index] = walk_lane(*job, states[index], job->steps_per_round);
+}
 #endif
 
 #ifdef __CUDACC__
@@ -322,8 +332,13 @@ void run_cuda(const Job& job, std::vector<State>& states,
     cuda_check(cudaEventCreate(&kernel_stop), "create CUDA stop event");
     cuda_check(cudaEventRecord(kernel_start), "record CUDA start event");
 #endif
-    walk_kernel<<<(job.lanes + 127) / 128, 128>>>(
-        device_job.ptr, device_states.ptr, device_errors.ptr);
+    if (job.reserved) {
+        walk_kernel<<<(job.lanes + 127) / 128, 128>>>(
+            device_job.ptr, device_states.ptr, device_errors.ptr);
+    } else {
+        walk_kernel_v2<<<(job.lanes + 127) / 128, 128>>>(
+            device_job.ptr, device_states.ptr, device_errors.ptr);
+    }
     cuda_check(cudaGetLastError(), "CUDA walk launch");
 #ifdef ECC_PROFILE_CUDA
     cuda_check(cudaEventRecord(kernel_stop), "record CUDA stop event");
