@@ -1,130 +1,82 @@
 {% extends "base.html" %}
-{% import "_work.html" as work %}
-{% import "_names.html" as names %}
-{% block title %}ECC Challenges · The Certicom collection{% endblock %}
-{% block description %}The 24 Certicom elliptic-curve challenges, their published results and the current project status.{% endblock %}
+{% block title %}ECC Challenges · Join the Certicom search{% endblock %}
+{% block description %}Explore the original Certicom elliptic curve challenges and contribute compute to the open search.{% endblock %}
 {% block page_styles %}
-    #catalogue-title{margin:0}
-    #campaigns:has([value=solved]:checked) tbody.open,
-    #campaigns:has([value=unsolved]:checked) tbody.solved{display:none}
-
-    .challenge-status thead th[colspan]{text-align:center}
-    .challenge-status thead th:last-child,.challenge-status .row-status{padding-right:38px}
-    #campaigns:has([value=all]:checked) tbody.solved tr:first-child{display:table-row}
-    .catalogue-level{margin-left:6px;font-size:.8rem;color:var(--tone);font-weight:500}
-    .field-scale{width:15%}
-    .field-scale span{display:block;height:7px;background:linear-gradient(to right,var(--tone) var(--size),color-mix(in srgb,var(--ink) 13%,transparent) var(--size));
-      mask:repeating-linear-gradient(to right,#000 0 calc(100% / 14 - 1px),transparent calc(100% / 14 - 1px) calc(100% / 14))}
-    #campaigns .not-started .reported{color:var(--faint)}
-    .row-status{position:relative;text-align:right;width:23%}
-    .row-status .tag::after{position:absolute;right:14px;top:50%;transform:translateY(-50%);content:"→";font:1.1rem var(--sans);color:var(--faint)}
-    #campaigns .table-note,#campaigns .names-key{max-width:82ch;margin:16px 0 0}
-
-    @media (max-width:860px){
-      .field-scale{width:11%}
-      .challenge-status thead th:last-child,.challenge-status .row-status{padding-right:28px}
-      .row-status .tag::after{right:8px}
-    }
-    @media (max-width:740px){
-      .challenge-status tr{grid-template-columns:3rem minmax(0,1fr) 3.5rem minmax(0,40%);
-        grid-template-areas:"curve curve curve status" "bits scale expected work"}
-      .identity{grid-area:curve}
-      .catalogue-level{font-size:.72rem;margin-left:2px}
-      .challenge-status td:nth-child(2){grid-area:bits;text-align:left}
-      .challenge-status td:nth-child(2)::after{content:" bits"}
-      .field-scale{grid-area:scale;width:100%}
-      .field-scale span{height:5px}
-      .not-started .reported,.row-status .tag::after{display:none}
-      .challenge-status .expected{grid-area:expected;text-align:left}
-      .expected::before{content:"Est. ";color:var(--muted)}
-      .reported{grid-area:work}
-      .reported:has(.progress-primary)::before{content:"Work ";color:var(--muted)}
-      .row-status{grid-area:status;width:auto}
-    }
-    @media (max-width:520px){
-      .catalogue-tools{gap:0 8px}
-      .catalogue-tools a{font-size:.78rem}
-      .catalogue-tools .live-label{display:none}
-      .catalogue-filters{gap:clamp(12px,4vw,18px)}
-    }
-    @media (max-width:355px){.catalogue-tools a{display:none}}
+  .home-hero{background:#222b31;color:#fff;margin:0;padding:56px;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(230px,.75fr);gap:48px;align-items:end;border-radius:8px}
+  .home-hero h1{font-size:clamp(2.5rem,6vw,4.4rem);line-height:1.02;max-width:12ch;margin:0 0 22px;color:#fff}
+  .home-hero .kicker{color:#ffb3a5;text-transform:uppercase;letter-spacing:.13em}
+  .home-hero p{color:#e2e8e8;max-width:55ch}
+  .home-hero .button{background:#ffb3a5;color:#222b31;border-color:#ffb3a5}
+  .home-hero .button.ghost{background:transparent;color:#fff;border-color:#a6b5ba}
+  .hero-aside{border-top:2px solid #ffb3a5;padding-top:18px;color:#e2e8e8}
+  .hero-aside strong{display:block;color:#fff;font:500 2.4rem/1.1 var(--serif);margin-bottom:8px}
+  .hero-aside p{font-size:.9rem;margin:0}
+  .home-intro{margin:46px 0 28px;display:flex;align-items:end;justify-content:space-between;gap:24px}
+  .home-intro h2{margin:0;max-width:21ch}
+  .home-intro p{margin:0;max-width:34ch}
+  .home-filters{display:flex;gap:22px;border-bottom:1px solid var(--line);margin:0 0 20px}
+  .home-filters label{position:relative;cursor:pointer;padding:8px 0 12px;color:var(--muted)}
+  .home-filters input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+  .home-filters label:has(:checked){color:var(--ink);border-bottom:2px solid var(--accent);font-weight:650}
+  .home-filters label:has(:focus-visible){outline:2px solid var(--accent);outline-offset:3px}
+  #campaigns:has([value=unsolved]:checked) .solved-card,#campaigns:has([value=solved]:checked) .unsolved-card{display:none}
+  .challenge-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+  .challenge-card{display:flex;flex-direction:column;min-height:164px;border:1px solid var(--line);border-radius:7px;padding:18px;color:var(--ink);text-decoration:none;background:var(--surface);transition:border-color .15s,transform .15s}
+  .challenge-card:hover{border-color:var(--accent);transform:translateY(-2px)}
+  .challenge-card.featured{border-color:var(--accent);background:var(--accent-soft)}
+  .challenge-card .card-top{display:flex;justify-content:space-between;gap:12px;align-items:start}
+  .challenge-card strong{font:600 1.3rem/1.2 var(--sans);letter-spacing:-.03em}
+  .challenge-card .card-arrow{font-size:1.2rem;color:var(--accent)}
+  .challenge-card .card-kind{color:var(--muted);font-size:.9rem;margin:7px 0 auto}
+  .challenge-card .card-bottom{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px 10px;align-items:end;font-size:.82rem;color:var(--muted);border-top:1px solid var(--line);padding-top:12px;margin-top:18px}
+  .challenge-card .card-bottom b{color:var(--ink);font-weight:600}
+  .challenge-card.featured .card-bottom b{color:var(--ok)}
+  .home-note{font-size:.85rem;color:var(--muted);margin:18px 0 0}
+  .home-next{display:grid;grid-template-columns:1fr 1fr;gap:50px}
+  @media(max-width:740px){.home-hero{grid-template-columns:1fr;gap:28px;padding:42px 30px}.hero-aside{max-width:45ch}.challenge-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.home-intro{display:block}.home-intro p{margin-top:10px}.home-next{gap:24px}}
+  @media(max-width:500px){.home-hero{padding:32px 22px}.home-filters{gap:12px}.home-filters label{font-size:.88rem}.challenge-grid,.home-next{grid-template-columns:1fr}.challenge-card{min-height:135px}.home-intro{margin-top:34px}}
+  @media(prefers-reduced-motion:reduce){.challenge-card{transition:none}.challenge-card:hover{transform:none}}
 {% endblock %}
 {% block content %}
 {% set unsolved = challenges|rejectattr("solved_in_2009")|list|length %}
-{% set max_bits = challenges|map(attribute="field_bits")|max %}
-<section id="campaigns">
-  <h1 id="catalogue-title"><em>Certicom</em> elliptic curve challenges</h1>
-  <p class="snapshot-note">
-    {% if snapshot and snapshot.as_of %}
-      Project figures as of <time datetime="{{ snapshot.as_of }}">{{ snapshot.as_of[:16].replace("T", " ") }} UTC</time>.
-    {% elif not snapshot %}
-      Live figures are unavailable. The catalogue still shows the published results.
-    {% else %}
-      The update time for these figures is unavailable.
-    {% endif %}
-  </p>
-  <div class="catalogue-tools">
-    <div class="catalogue-filters" role="radiogroup" aria-label="Filter challenges">
-      {% for key, label, count in [('unsolved', 'Unsolved', unsolved), ('all', 'All', challenges|length), ('solved', 'Solved', challenges|length - unsolved)] %}
-      <label><input type="radio" name="show" value="{{ key }}"{% if loop.first %} checked{% endif %}>
-        {{ label }} <span>({{ count }})</span>
-      </label>
-      {% endfor %}
-    </div>
-    <a href="/status"><span class="live-label">Live </span>Status <span aria-hidden="true">→</span></a>
+{% set accepting = namespace(count=0) %}
+{% if snapshot %}{% for row in snapshot.campaigns %}{% if row.received_points is not none and not row.solved_in_2009 %}{% set accepting.count = accepting.count + 1 %}{% endif %}{% endfor %}{% endif %}
+<section class="home-hero" aria-labelledby="home-title">
+  <div>
+    <p class="kicker">The original Certicom challenges</p>
+    <h1 id="home-title">An open search for elliptic curve keys.</h1>
+    <p>Explore the published challenges, follow the shared search, and put your own CPU or GPU to work.</p>
+    <div class="actions"><a class="button" href="/install">Start contributing</a><a class="button ghost" href="#campaigns">Explore challenges</a></div>
   </div>
-  <div class="table-wrap board-wrap" role="region" aria-labelledby="catalogue-title" tabindex="0"><table class="challenge-status">
-    <thead><tr>
-      <th scope="col">Curve</th><th scope="col" colspan="2">Field size (bits)</th>
-      <th scope="col" class="num">Expected ops</th><th scope="col" class="num">Work so far</th><th scope="col" class="num">Status</th>
-    </tr></thead>
-    {% for solved, group in challenges|sort(attribute="family_order")|sort(attribute="field_bits")|groupby("solved_in_2009") %}
-    <tbody class="{{ 'solved' if solved else 'open' }}">
-    <tr><th scope="rowgroup" colspan="6">{% if solved %}Solved<small>{{ group|length }} challenges, closed between 1997 and 2004</small>{% else %}Unsolved<small>{{ group|length }} challenges, smallest first</small>{% endif %}</th></tr>
-    {% for bits, sized in group|groupby("field_bits") %}
-    {{ names.size_row(bits, sized|map(attribute="id")|map("upper")|map("replace", "ECCP-", "ECCp-")|list, 6) }}
-    {% for challenge in sized %}
-      {% set row = snapshot.campaigns|selectattr("id", "equalto", challenge.id)|first if snapshot else none %}
-      {% set is_open = row and row.received_points is not none %}
-      {% set state = "solved" if solved else "open" if is_open else "not-started" %}
-      <tr class="{{ state }}">
-        <td class="identity">
-          {{ names.symbol(challenge) }}
-          <a class="name" href="/{{ 'results' if solved else 'challenges' }}/{{ challenge.id }}">{{ challenge.public().name }}</a>
-          <small class="catalogue-level">{{ level_labels[challenge.level] }}</small>
-          {{ names.kind(challenge) }}
-        </td>
-        <td class="num">{{ challenge.field_bits }}</td>
-        <td class="field-scale" data-bits="{{ bits }}" aria-hidden="true">
-          <span style="--size:{{ 100 * bits / max_bits }}%"></span>
-        </td>
-        <td class="num expected">{{ work.expected(challenge) }}</td>
-        <td class="num reported">{% if solved %}{{ work.solved(challenge) }}{% else %}{{ work.done(row) }}{% endif %}</td>
-        <td class="row-status">{% if solved %}{{ work.solved_status(challenge, challenge.public().name) }}{% elif is_open %}<a class="tag open" href="/challenges/{{ challenge.id }}">Accepting work</a>{% else %}<a class="tag" href="/challenges/{{ challenge.id }}">{{ "Not open yet" if snapshot else "Status unavailable" }}</a>{% endif %}</td>
-      </tr>
-    {% endfor %}
-    {% endfor %}
-    </tbody>
-    {% endfor %}
-  </table></div>
-  <p class="table-note">Row colors shift from teal to coral as field size increases. Each bar compares the field size with the largest in the catalogue.
-    <a href="{{ catalog_source }}">Certicom’s {{ catalog_date|longdate }} report</a> lists the expected operations, solve dates and contributors.</p>
-  <p class="table-note">Work so far is estimated from stored points and shown as a share of the project’s expected work. Published results mark a challenge as solved regardless of local test runs.{% if not multicurve_enabled %} Other challenges open once a worker and an independent verifier pass live checks.{% endif %}</p>
-  {{ names.key() }}
+  <div class="hero-aside">
+    <strong>{{ accepting.count if snapshot else "—" }} accepting work</strong>
+    <p>of {{ unsolved }} unsolved challenges. Each contribution joins a search whose candidate result is independently checked.</p>
+    {% if snapshot and snapshot.as_of %}<p class="snapshot-note">Project figures as of <time datetime="{{ snapshot.as_of }}">{{ snapshot.as_of[:16].replace("T", " ") }} UTC</time>.</p>
+    {% elif not snapshot %}<p class="snapshot-note">Live figures are unavailable. Challenge details remain available below.</p>{% endif %}
+  </div>
 </section>
-
-<section class="section two" id="how">
-  <div>
-    <p class="kicker">Contribute spare compute</p>
-    <h2>Pick a challenge. Start a worker.</h2>
-    <p class="muted">The installer chooses a supported CPU or GPU backend, keeps a local checkpoint, and uploads useful points in the background.</p>
-    <div class="actions"><a class="button" href="/install">Install a worker</a><a class="button ghost" href="{% if request.session.get('github_id') %}/dashboard{% else %}/auth/github{% endif %}">{% if request.session.get('github_id') %}Open dashboard{% else %}Sign in with GitHub{% endif %}</a></div>
+<section id="campaigns" aria-labelledby="catalogue-title">
+  <div class="home-intro"><div><p class="kicker">The collection</p><h2 id="catalogue-title">Choose a challenge to explore.</h2></div><p class="muted">These are the fixed Certicom problems, not a daily puzzle. Open challenges accept worker contributions.</p></div>
+  <div class="home-filters" role="radiogroup" aria-label="Filter challenges">
+    {% for key, label, count in [('unsolved', 'Unsolved', unsolved), ('all', 'All', challenges|length), ('solved', 'Solved', challenges|length - unsolved)] %}
+    <label><input type="radio" name="show" value="{{ key }}"{% if loop.first %} checked{% endif %}>{{ label }} ({{ count }})</label>
+    {% endfor %}
   </div>
-  <div>
-    <p class="kicker">Why trust the totals?</p>
-    <h2>Work is checked before it counts.</h2>
-    <p class="muted">New points are validated independently before they enter collision search. A candidate result is recomputed and checked against the published challenge.</p>
-    <p><a href="/algorithms#checks">Read the verification design</a> <span aria-hidden="true">→</span></p>
+  <div class="challenge-grid">
+    {% for challenge in challenges|sort(attribute="family_order")|sort(attribute="field_bits")|sort(attribute="solved_in_2009") %}
+      {% set row = snapshot.campaigns|selectattr("id", "equalto", challenge.id)|first if snapshot else none %}
+      {% set is_open = row and row.received_points is not none and not challenge.solved_in_2009 %}
+      <a class="challenge-card {{ 'solved-card' if challenge.solved_in_2009 else 'unsolved-card' }}{% if is_open %} featured{% endif %}" href="/{{ 'results' if challenge.solved_in_2009 else 'challenges' }}/{{ challenge.id }}">
+        <span class="card-top"><strong>{{ challenge.public().name }}</strong><span class="card-arrow" aria-hidden="true">↗</span></span>
+        <span class="card-kind">{{ challenge.curve_label }}</span>
+        <span class="card-bottom"><span>{{ challenge.field_bits }}-bit field · {{ level_labels[challenge.level] }}</span><b>{% if challenge.solved_in_2009 %}Solved{% elif is_open %}Accepting work{% elif snapshot %}Not open yet{% else %}Status unavailable{% endif %}</b></span>
+      </a>
+    {% endfor %}
   </div>
+  <p class="home-note">Based on <a href="{{ catalog_source }}">Certicom’s {{ catalog_date|longdate }} report</a>. <a href="/status">View project activity</a>.</p>
+</section>
+<section class="section home-next" id="how">
+  <div><p class="kicker">Contribute</p><h2>Put spare compute to work.</h2><p class="muted">Install a worker, keep its local checkpoint, and contribute useful points to an open challenge.</p><p><a href="/install">Install a worker →</a></p></div>
+  <div><p class="kicker">Verification</p><h2>See how work is checked.</h2><p class="muted">The project validates new points before collision search and checks any candidate key against the published target.</p><p><a href="/algorithms#checks">Read the verification design →</a></p></div>
 </section>
 {% endblock %}

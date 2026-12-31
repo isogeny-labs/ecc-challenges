@@ -144,7 +144,8 @@ def test_challenge_pages_and_catalog_links_cover_all_24_instances():
             assert page.status_code == 200
             for challenge in CHALLENGES:
                 destination = "results" if challenge.solved_in_2009 else "challenges"
-                assert f'class="name" href="/{destination}/{challenge.id}"'.encode() in page.content
+                link = f'href="/{destination}/{challenge.id}"'
+                assert link.encode() in page.content
 
         for challenge in CHALLENGES:
             response = client.get(f"/challenges/{challenge.id}")
@@ -223,8 +224,9 @@ def test_work_is_estimated_from_stored_points_as_powers_of_two():
         assert round(row["estimated_completion_probability_percent"], 2) == 0.28
         assert status["total_estimated_work_log2"] == 31.73
         assert status["total_estimated_work_log2_including_historical"] == 56.74
-        for path in ("/", "/status", "/challenges/ecc2k-130"):
+        for path in ("/status", "/challenges/ecc2k-130"):
             assert "2<sup>56.7</sup>" in client.get(path).text
+        assert "2<sup>56.7</sup>" not in client.get("/").text
         assert "0.28%" in client.get("/challenges/ecc2k-130").text
 
 
