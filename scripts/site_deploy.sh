@@ -41,7 +41,7 @@ cd "$DEPLOY"
 sudo docker compose up -d web audit index reconcile
 sudo docker compose up -d init || true   # migrations; idempotent
 
-for attempt in $(seq 1 30); do
+for attempt in $(seq 1 60); do
   code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 http://localhost/health || true)
   if [ "$code" = "200" ]; then
     echo "[$(date -Is)] deploy $SHA healthy"
@@ -51,7 +51,9 @@ for attempt in $(seq 1 30); do
   sleep 10
 done
 
-echo "[$(date -Is)] deploy $SHA FAILED health check; rolling back"
+echo "[$(date -Is)] deploy $SHA FAILED health check; web logs follow"
+sudo docker logs --tail 30 ecc-challenges-web-1 2>&1 || true
+echo "[$(date -Is)] rolling back"
 for img in web audit; do
   sudo docker tag "ecc-challenges-$img:rollback" "ecc-challenges-$img:deploy"
 done
