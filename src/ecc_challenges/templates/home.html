@@ -1,179 +1,284 @@
 {% extends "base.html" %}
-{% import "_work.html" as work %}
 {% import "_names.html" as names %}
-{% block title %}ECC Challenges · The Certicom collection{% endblock %}
-{% block description %}The 24 Certicom elliptic-curve challenges, their published results and the current project status.{% endblock %}
+{% block title %}ECC Challenges · The open search for the Certicom keys{% endblock %}
+{% block description %}The Certicom elliptic curve challenges, and a public search for the keys that are still missing. Live work done, expected work and collision odds for every open curve.{% endblock %}
 {% block page_styles %}
-    #catalogue-title{margin:0}
-    #campaigns:has([value=solved]:checked) tbody.open,
-    #campaigns:has([value=unsolved]:checked) tbody.solved{display:none}
+  /* The front page is the instrument panel: one long search, read off a console.
+     These overrides are scoped to this page only (page_styles is per-template),
+     so the rest of the site keeps the light reading palette. */
+  :root{
+    --bg:#0a0f13;--surface:#101920;--sunk:#0d151b;--ink:#e3edf4;--muted:#8ba1b0;--faint:#6f8597;
+    --line:#1d2b35;--accent:#3fd0bb;--accent-ink:#04171a;--accent-soft:#3fd0bb14;--ok:#3fd0bb;
+    --code-bg:#060e12;--code-ink:#dbe8f0;--code-dim:#7f95a4;
+    --serif:var(--sans);
+  }
+  @media (prefers-color-scheme:dark){:root{
+    --bg:#0a0f13;--surface:#101920;--sunk:#0d151b;--ink:#e3edf4;--muted:#8ba1b0;--faint:#6f8597;
+    --line:#1d2b35;--accent:#3fd0bb;--accent-ink:#04171a;--accent-soft:#3fd0bb14;--ok:#3fd0bb;
+    --code-bg:#060e12;--code-ink:#dbe8f0;--code-dim:#7f95a4;
+  }}
+  /* instrument-panel accents, used only here */
+  .console{--live:#3fd0bb;--target:#e0a93b;--done:#668799}
 
-    .challenge-status thead th[colspan]{text-align:center}
-    .challenge-status thead th:last-child,.challenge-status .row-status{padding-right:38px}
-    #campaigns:has([value=all]:checked) tbody.solved tr:first-child{display:table-row}
-    .catalogue-level{margin-left:6px;font-size:.8rem;color:var(--tone);font-weight:500}
-    .field-scale{width:15%}
-    .field-scale span{display:block;height:7px;background:linear-gradient(to right,var(--tone) var(--size),color-mix(in srgb,var(--ink) 13%,transparent) var(--size));
-      mask:repeating-linear-gradient(to right,#000 0 calc(100% / 14 - 1px),transparent calc(100% / 14 - 1px) calc(100% / 14))}
-    #campaigns .not-started .reported{color:var(--faint)}
-    .row-status{position:relative;text-align:right;width:23%}
-    .row-status .tag::after{position:absolute;right:14px;top:50%;transform:translateY(-50%);content:"→";font:1.1rem var(--sans);color:var(--faint)}
-    #campaigns .table-note,#campaigns .names-key{max-width:82ch;margin:16px 0 0}
+  main.wrap{width:min(1080px,100% - 48px)}
+  /* No serif anywhere on this page: headings share the body grotesque. */
+  .console :is(h1,h2,h3){font-family:var(--sans);letter-spacing:-.02em}
+  .console .eyebrow{font:500 .72rem/1.5 var(--mono);letter-spacing:.17em;text-transform:uppercase;
+    color:var(--faint);margin:0 0 18px}
+  .console .eyebrow b{color:var(--live);font-weight:500}
 
-    @media (max-width:860px){
-      .field-scale{width:11%}
-      .challenge-status thead th:last-child,.challenge-status .row-status{padding-right:28px}
-      .row-status .tag::after{right:8px}
-    }
-    @media (max-width:740px){
-      .challenge-status tr{grid-template-columns:3rem minmax(0,1fr) 3.5rem minmax(0,40%);
-        grid-template-areas:"curve curve curve status" "bits scale expected work"}
-      .identity{grid-area:curve}
-      .catalogue-level{font-size:.72rem;margin-left:2px}
-      .challenge-status td:nth-child(2){grid-area:bits;text-align:left}
-      .challenge-status td:nth-child(2)::after{content:" bits"}
-      .field-scale{grid-area:scale;width:100%}
-      .field-scale span{height:5px}
-      .not-started .reported,.row-status .tag::after{display:none}
-      .challenge-status .expected{grid-area:expected;text-align:left}
-      .expected::before{content:"Est. ";color:var(--muted)}
-      .reported{grid-area:work}
-      .reported:has(.progress-primary)::before{content:"Work ";color:var(--muted)}
-      .row-status{grid-area:status;width:auto}
-    }
-    @media (max-width:520px){
-      .catalogue-tools{gap:0 8px}
-      .catalogue-tools a{font-size:.78rem}
-      .catalogue-tools .live-label{display:none}
-      .catalogue-filters{gap:clamp(12px,4vw,18px)}
-    }
-    @media (max-width:355px){.catalogue-tools a{display:none}}
+  /* 1. masthead */
+  .console-head{padding:54px 0 42px;border-bottom:1px solid var(--line)}
+  .console-head h1{font-size:clamp(2.1rem,5.2vw,3.5rem);font-weight:600;line-height:1.05;
+    max-width:16ch;margin:0 0 20px}
+  .console-head .deck{color:var(--muted);max-width:56ch;font-size:1.05rem;margin:0 0 26px}
+  .console-head .actions{display:flex;gap:12px;flex-wrap:wrap}
+
+  /* 2. the instrument */
+  .instrument{border:1px solid var(--line);background:var(--surface);border-radius:4px;
+    margin:38px 0 0;padding:26px 28px 24px;position:relative}
+  .instrument::before{content:"";position:absolute;inset:0 auto auto 0;width:3px;height:100%;
+    background:var(--live);border-radius:4px 0 0 4px}
+  .inst-top{display:flex;justify-content:space-between;align-items:baseline;gap:18px;flex-wrap:wrap}
+  .inst-name{font:600 1.15rem/1.2 var(--sans);color:var(--ink);text-decoration:none}
+  .inst-name:hover{color:var(--live)}
+  .inst-sub{font:.8rem/1.5 var(--mono);color:var(--faint);letter-spacing:.04em}
+  .readout{display:flex;gap:40px;flex-wrap:wrap;margin:26px 0 22px}
+  .readout .cell{min-width:0}
+  .readout .k{display:block;font:500 .68rem/1.6 var(--mono);letter-spacing:.15em;
+    text-transform:uppercase;color:var(--faint);margin-bottom:6px}
+  .readout .v{font:400 1.95rem/1 var(--mono);color:var(--ink);font-variant-numeric:tabular-nums;
+    letter-spacing:-.02em;white-space:nowrap}
+  .readout .v.lead-figure{font-size:2.9rem;color:var(--live)}
+  .readout .v sup{font-size:.52em;top:-.62em;position:relative;vertical-align:baseline;
+    letter-spacing:0;margin-left:1px}
+  .readout .v small{font-size:.36em;color:var(--faint);letter-spacing:.12em;margin-left:5px;
+    text-transform:uppercase;vertical-align:.25em}
+
+  /* the odds plot: how a rho search's chance of success grows with work.
+     A published property of the method, not this project's live progress. */
+  .odds{margin:6px 0 0}
+  .odds svg{display:block;width:100%;height:auto;overflow:visible}
+  .odds .curve{fill:none;stroke:var(--live);stroke-width:2.2;stroke-linejoin:round}
+  .odds .under{fill:var(--live);opacity:.07}
+  .odds .base{stroke:var(--line);stroke-width:1}
+  .odds .mark{stroke:var(--line);stroke-width:1;stroke-dasharray:2 3}
+  .odds .mark.expect{stroke:var(--target);stroke-dasharray:none}
+  .odds .dot{fill:var(--live)}
+  .odds .dot.expect{fill:var(--target)}
+  .odds .pv{font:600 11px var(--mono);fill:var(--ink)}
+  .odds .pv.expect{fill:var(--target)}
+  .odds .px{font:11px var(--mono);fill:var(--faint)}
+  .odds .px.expect{fill:var(--target)}
+  .odds-cap{display:flex;justify-content:space-between;gap:16px;margin-top:10px;
+    font:.7rem/1.5 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
+  .inst-note{font-size:.84rem;color:var(--faint);margin:16px 0 0;max-width:72ch}
+  .inst-note a{color:var(--muted)}
+
+  /* 3. the ladder */
+  .ladder-head{display:flex;justify-content:space-between;align-items:flex-end;gap:22px;
+    flex-wrap:wrap;margin:56px 0 0}
+  .ladder-head h2{font-size:1.4rem;font-weight:600;margin:0 0 6px}
+  .ladder-head p{color:var(--muted);margin:0;max-width:48ch;font-size:.92rem}
+  /* a console mode switch, not a tab row */
+  .modes{display:inline-flex;border:1px solid var(--line);border-radius:3px;overflow:hidden;
+    background:var(--sunk)}
+  .modes label{position:relative;cursor:pointer;padding:7px 15px;color:var(--muted);
+    font:500 .74rem/1.4 var(--mono);letter-spacing:.11em;text-transform:uppercase;
+    border-right:1px solid var(--line)}
+  .modes label:last-child{border-right:0}
+  .modes input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+  .modes label:has(:checked){background:var(--live);color:var(--accent-ink)}
+  .modes label:has(:focus-visible){outline:2px solid var(--live);outline-offset:-2px}
+  #ladder:has([value=open]:checked) .is-solved,
+  #ladder:has([value=solved]:checked) .is-open{display:none}
+
+  .rungs{margin:0;border-top:1px solid var(--line)}
+  .rung{display:grid;grid-template-columns:22px minmax(190px,1.2fr) minmax(0,2fr) 92px 104px;
+    align-items:center;gap:0 18px;padding:13px 6px;border-bottom:1px solid var(--line);
+    text-decoration:none;color:var(--ink)}
+  .rung:hover{background:var(--surface)}
+  .rung:hover .rung-name{color:var(--live)}
+  .rung svg{width:17px;height:17px;fill:none;stroke:var(--tone,var(--faint));stroke-width:1.8;
+    stroke-linecap:round}
+  .rung-name{font:600 .98rem/1.25 var(--sans);letter-spacing:-.01em}
+  .rung-kind{display:block;font:400 .76rem/1.5 var(--sans);color:var(--faint);margin-top:2px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  /* the log-scale position bar: where this curve sits on the whole ladder */
+  .scale{position:relative;height:22px}
+  .scale i{position:absolute;top:10px;left:0;right:0;height:1px;background:var(--line)}
+  .scale b{position:absolute;top:5px;width:2px;height:11px;background:var(--tone,var(--faint));
+    transform:translateX(-1px)}
+  .scale u{position:absolute;top:10px;left:0;height:1px;background:var(--tone,var(--faint));opacity:.45}
+  .rung-ops{font:.92rem/1 var(--mono);color:var(--muted);font-variant-numeric:tabular-nums;
+    text-align:right;white-space:nowrap}
+  .rung-state{font:500 .68rem/1.35 var(--mono);letter-spacing:.09em;text-transform:uppercase;
+    text-align:right;color:var(--faint);white-space:normal}
+  .rung-state.live{color:var(--live)}
+  .rung.tone-live{--tone:var(--live)}
+  .rung.tone-done{--tone:var(--done)}
+  .rung.tone-idle{--tone:var(--faint)}
+  .rung.is-solved{color:var(--done)}
+  .rung.is-solved .rung-name{color:var(--done);font-weight:500}
+  .ladder-axis{display:grid;grid-template-columns:22px minmax(190px,1.2fr) minmax(0,2fr) 92px 104px;
+    gap:0 18px;margin-top:30px;padding:0 6px 8px;font:500 .66rem/1.5 var(--mono);
+    letter-spacing:.14em;text-transform:uppercase;color:var(--faint)}
+  .ladder-axis .r{text-align:right}
+  .ladder-axis .ax-scale{display:flex;justify-content:space-between;align-items:baseline}
+  .ladder-axis .ax-scale em{font-style:normal}
+  .ladder-axis .ax-scale em:nth-child(2){color:var(--faint)}
+  .ladder-note{font-size:.84rem;color:var(--faint);margin:16px 0 0}
+  .ladder-note a{color:var(--muted)}
+
+  /* 4. end panels */
+  .closers{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);
+    border:1px solid var(--line);border-radius:4px;margin:56px 0 8px;overflow:hidden}
+  .closers > div{background:var(--bg);padding:26px 26px 24px}
+  .closers h3{font-size:1.08rem;font-weight:600;margin:0 0 10px}
+  .closers p{color:var(--muted);font-size:.93rem;margin:0 0 14px}
+  .closers a.go{font:500 .78rem/1.5 var(--mono);letter-spacing:.1em;text-transform:uppercase;
+    color:var(--live);text-decoration:none}
+  .closers a.go:hover{text-decoration:underline}
+  .site-footer .powered img{content:url(/assets/isogeny-labs-dark.png)}
+
+  @media (max-width:860px){
+    .rung,.ladder-axis{grid-template-columns:22px minmax(0,1fr) 92px 104px}
+    .rung .scale,.ladder-axis .ax-scale{display:none}
+    .readout{gap:28px}
+  }
+  @media (max-width:620px){
+    .console-head{padding:36px 0 30px}
+    .instrument{padding:20px 18px 18px}
+    .readout .v.lead-figure{font-size:2.2rem}
+    .ladder-head{margin-top:40px}
+    .closers{grid-template-columns:1fr}
+    .rung,.ladder-axis{grid-template-columns:22px minmax(0,1fr) 72px;gap:0 12px}
+    .rung .rung-state,.ladder-axis .ax-state{display:none}
+  }
+  @media (prefers-reduced-motion:reduce){.rung{transition:none}}
 {% endblock %}
 {% block content %}
-{% set open_rows = snapshot.campaigns|selectattr("received_points", "ne", none)|list if snapshot else [] %}
-{% set imported = (snapshot.total_historical_points or 0) if snapshot else 0 %}
-{% set k130_row = snapshot.campaigns|selectattr("id", "equalto", "ecc2k-130")|first if snapshot else none %}
-{% set flagship = (k130_row.including_historical or k130_row) if k130_row else none %}
 {% set unsolved = challenges|rejectattr("solved_in_2009")|list|length %}
-{% set accepting = open_rows|rejectattr("solved_in_2009")|list|length %}
-{% set max_bits = challenges|map(attribute="field_bits")|max %}
-<section id="campaigns">
-  <h1 id="catalogue-title"><em>Certicom</em> elliptic curve challenges</h1>
-  <p class="snapshot-note">
-    {% if snapshot and snapshot.as_of %}
-      Project figures as of <time datetime="{{ snapshot.as_of }}">{{ snapshot.as_of[:16].replace("T", " ") }} UTC</time>.
-    {% elif not snapshot %}
-      Live figures are unavailable. The catalogue still shows the published results.
-    {% else %}
-      The update time for these figures is unavailable.
-    {% endif %}
-  </p>
-  <div class="catalogue-tools">
-    <div class="catalogue-filters" role="radiogroup" aria-label="Filter challenges">
-      {% for key, label, count in [('all', 'All', challenges|length), ('unsolved', 'Unsolved', unsolved), ('solved', 'Solved', challenges|length - unsolved)] %}
-      <label><input type="radio" name="show" value="{{ key }}"{% if loop.first %} checked{% endif %}>
-        {{ label }} <span>({{ count }})</span>
-      </label>
+{% set solved = challenges|length - unsolved %}
+{% set accepting = namespace(count=0) %}
+{% if snapshot %}{% for row in snapshot.campaigns %}{% if row.received_points is not none and not row.solved_in_2009 %}{% set accepting.count = accepting.count + 1 %}{% endif %}{% endfor %}{% endif %}
+{% set k130 = snapshot.campaigns|selectattr("id", "equalto", "ecc2k-130")|first if snapshot else none %}
+{% set flagship = (k130.including_historical or k130) if k130 else none %}
+{# the ladder's shared log axis, in bits of expected work #}
+{% set axis_lo = 35 %}{% set axis_hi = 185 %}
+{# P(k) = 1 - exp(-(pi/4)(k/E)^2), sampled across 0 .. 2.42 E; the same model as /algorithms#estimate #}
+{% set odds_path = "0.0,86.0 24.8,85.3 49.6,83.3 74.4,80.1 99.2,75.8 124.0,70.7 148.8,64.8 173.6,58.5 198.3,52.0 223.1,45.5 247.9,39.2 272.7,33.2 297.5,27.8 322.3,22.8 347.1,18.4 371.9,14.7 396.7,11.5 421.5,8.9 446.3,6.8 471.1,5.0 495.9,3.7 520.7,2.7 545.5,1.9 570.2,1.3 600.0,0.9" %}
+{% set odds_marks = [(24.8, "10%", 0.8, false), (124.0, "50%", 17.8, false), (247.9, "expected", 54.4, true), (424.0, "171%", 89.9, false), (600.0, "242%", 99.0, false)] %}
+<div class="console">
+
+  <section class="console-head">
+    <p class="eyebrow">Certicom ECC challenge · issued 1997 · {{ solved }} solved · <b>{{ unsolved }} open</b></p>
+    <h1>The last {{ unsolved }} Certicom keys.</h1>
+    <p class="deck">Ten of the twenty-four fell between 1997 and 2004. The rest are open because
+      nobody has spent the compute, not because anyone found a better attack. This is the public
+      attempt: install a worker and it joins the search already in progress.</p>
+    <div class="actions">
+      <a class="button" href="/install">Start contributing</a>
+      <a class="button ghost" href="#ladder">See the ladder</a>
+    </div>
+  </section>
+
+  <section class="instrument" aria-labelledby="inst-title">
+    <div class="inst-top">
+      <div>
+        <p class="eyebrow" style="margin-bottom:8px">The flagship search</p>
+        <a class="inst-name" id="inst-title" href="/challenges/ecc2k-130">ECC2K-130</a>
+        <p class="inst-sub">Koblitz curve over GF(2<sup>131</sup>) · Frobenius walk on 262-point classes</p>
+      </div>
+      <p class="inst-sub">{% if snapshot and snapshot.as_of %}Project figures as of <time datetime="{{ snapshot.as_of }}">{{ snapshot.as_of[:16].replace("T", " ") }} UTC</time>{% else %}Live figures are unavailable{% endif %}</p>
+    </div>
+
+    <div class="readout">
+      <div class="cell"><span class="k">Expected work</span>
+        <span class="v lead-figure">2<sup>60.81</sup><small>steps</small></span></div>
+      <div class="cell"><span class="k">On one RTX PRO 6000</span>
+        <span class="v">~4<small>years</small></span></div>
+      <div class="cell"><span class="k">Accepting work</span>
+        <span class="v">{{ accepting.count if snapshot else "—" }}<small>of {{ unsolved }} open</small></span></div>
+    </div>
+
+    {# The odds curve P(k) = 1 - exp(-(pi/4)(k/E)^2): a property of rho itself,
+       drawn from the published model rather than from this project's own progress. #}
+    <div class="odds">
+      <svg viewBox="-6 -16 620 126" role="img"
+           aria-label="The chance that a rho search has found a collision, against the work done as a share of the expected work: 0.8% at a tenth of it, 18% at a half, 54% at the expected work, 90% at 1.71 times and 99% at 2.42 times.">
+        <polygon class="under" points="0,86 {{ odds_path }} 600,86"/>
+        <polyline class="curve" points="{{ odds_path }}"/>
+        <line class="base" x1="0" y1="86" x2="600" y2="86"/>
+        {% for x, share, prob, is_e in odds_marks %}
+        <line class="mark{{ ' expect' if is_e }}" x1="{{ x }}" y1="{{ 86 - prob * 0.86 }}" x2="{{ x }}" y2="86"/>
+        <circle class="dot{{ ' expect' if is_e }}" cx="{{ x }}" cy="{{ 86 - prob * 0.86 }}" r="2.6"/>
+        <text class="pv{{ ' expect' if is_e }}" x="{{ x }}" y="{{ 78 - prob * 0.86 }}" text-anchor="middle">{{ prob }}%</text>
+        <text class="px{{ ' expect' if is_e }}" x="{{ x }}" y="100" text-anchor="middle">{{ share }}</text>
+        {% endfor %}
+      </svg>
+      <p class="odds-cap"><span>Work done, as a share of the expected</span><span>Chance a collision has appeared</span></p>
+    </div>
+    <p class="inst-note">Rho is a random search, so the expected work is not a deadline: reaching it
+      leaves the odds a little better than even, and about one search in ten needs 1.7 times as
+      much. <a href="/algorithms#estimate">How the estimate is built</a> ·
+      <a href="/status">what this project has done so far</a>.</p>
+  </section>
+
+  <section id="ladder" aria-labelledby="catalogue-title">
+    <div class="ladder-head">
+      <div>
+        <h2 id="catalogue-title">The ladder</h2>
+        <p>Every challenge placed on one scale of expected work. Each rung up is a doubling, and the
+          twenty-four span more than a hundred of them.</p>
+      </div>
+      <div class="modes" role="radiogroup" aria-label="Filter challenges">
+        {% for key, label in [('open', 'Open'), ('all', 'All'), ('solved', 'Solved')] %}
+        <label><input type="radio" name="show" value="{{ key }}"{% if loop.first %} checked{% endif %}>{{ label }}</label>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="ladder-axis" aria-hidden="true">
+      <span></span><span>Challenge</span><span class="ax-scale"><em>2<sup>{{ axis_lo }}</sup></em><em>expected operations</em><em>2<sup>{{ axis_hi }}</sup></em></span>
+      <span class="r">Expected</span><span class="r ax-state">State</span>
+    </div>
+    <div class="rungs">
+      {% for challenge in challenges|sort(attribute="family_order")|sort(attribute="estimated_operations_log2") %}
+        {% set row = snapshot.campaigns|selectattr("id", "equalto", challenge.id)|first if snapshot else none %}
+        {% set is_open = row and row.received_points is not none and not challenge.solved_in_2009 %}
+        {% set pos = ((challenge.estimated_operations_log2 - axis_lo) / (axis_hi - axis_lo) * 100)|round(2) %}
+        <a class="rung {{ 'is-solved tone-done' if challenge.solved_in_2009 else ('is-open tone-live' if is_open else 'is-open tone-idle') }}" href="/{{ 'results' if challenge.solved_in_2009 else 'challenges' }}/{{ challenge.id }}">
+          {{ names.symbol(challenge) }}
+          <span><span class="rung-name">{{ challenge.public().name }}</span>
+            <span class="rung-kind">{{ challenge.curve_label }} · {{ challenge.field_bits }}-bit · {{ level_labels[challenge.level] }}</span></span>
+          <span class="scale" aria-hidden="true"><i></i><u style="width:{{ pos }}%"></u><b style="left:{{ pos }}%"></b></span>
+          <span class="rung-ops">{{ challenge.estimated_operations_log2|pow2(1) }}</span>
+          <span class="rung-state{{ ' live' if is_open }}">{% if challenge.solved_in_2009 %}{{ solved_dates[challenge.id][-4:] }}{% elif is_open %}Accepting{% elif snapshot %}Reference only{% else %}Status unavailable{% endif %}</span>
+        </a>
       {% endfor %}
     </div>
-    <a href="/status"><span class="live-label">Live </span>Status <span aria-hidden="true">→</span></a>
-  </div>
-  <div class="table-wrap board-wrap" role="region" aria-labelledby="catalogue-title" tabindex="0"><table class="challenge-status">
-    <thead><tr>
-      <th scope="col">Curve</th><th scope="col" colspan="2">Field size (bits)</th>
-      <th scope="col" class="num">Expected ops</th><th scope="col" class="num">Work so far</th><th scope="col" class="num">Status</th>
-    </tr></thead>
-    {% for solved, group in challenges|sort(attribute="family_order")|sort(attribute="field_bits")|groupby("solved_in_2009") %}
-    <tbody class="{{ 'solved' if solved else 'open' }}">
-    <tr><th scope="rowgroup" colspan="6">{% if solved %}Solved<small>{{ group|length }} challenges, closed between 1997 and 2004</small>{% else %}Unsolved<small>{{ group|length }} challenges, smallest first</small>{% endif %}</th></tr>
-    {% for bits, sized in group|groupby("field_bits") %}
-    {{ names.size_row(bits, sized|map(attribute="id")|map("upper")|map("replace", "ECCP-", "ECCp-")|list, 6) }}
-    {% for challenge in sized %}
-      {% set row = snapshot.campaigns|selectattr("id", "equalto", challenge.id)|first if snapshot else none %}
-      {% set is_open = row and row.received_points is not none %}
-      {% set state = "solved" if solved else "open" if is_open else "not-started" %}
-      <tr class="{{ state }}">
-        <td class="identity">
-          {{ names.symbol(challenge) }}
-          <a class="name" href="/{{ 'results' if solved else 'challenges' }}/{{ challenge.id }}">{{ challenge.public().name }}</a>
-          <small class="catalogue-level">{{ level_labels[challenge.level] }}</small>
-          {{ names.kind(challenge) }}
-        </td>
-        <td class="num">{{ challenge.field_bits }}</td>
-        <td class="field-scale" data-bits="{{ bits }}" aria-hidden="true">
-          <span style="--size:{{ 100 * bits / max_bits }}%"></span>
-        </td>
-        <td class="num expected">{{ work.expected(challenge) }}</td>
-        <td class="num reported">{% if solved %}{{ work.solved(challenge) }}{% else %}{{ work.done(row) }}{% endif %}</td>
-        <td class="row-status">{% if solved %}{{ work.solved_status(challenge, challenge.public().name) }}{% elif is_open %}<a class="tag open" href="/challenges/{{ challenge.id }}">Accepting work</a>{% else %}<a class="tag" href="/challenges/{{ challenge.id }}">{{ "Not open yet" if snapshot else "Status unavailable" }}</a>{% endif %}</td>
-      </tr>
-    {% endfor %}
-    {% endfor %}
-    </tbody>
-    {% endfor %}
-  </table></div>
-  <p class="table-note">Row colors shift from teal to coral as field size increases. Each bar compares the field size with the largest in the catalogue.
-    <a href="{{ catalog_source }}">Certicom’s {{ catalog_date|longdate }} report</a> lists the expected operations, solve dates and contributors.</p>
-  <p class="table-note">Work so far is estimated from stored points and shown as a share of the project’s expected work. Published results mark a challenge as solved regardless of local test runs.{% if not multicurve_enabled %} Other challenges open once a worker and an independent verifier pass live checks.{% endif %}</p>
-  {{ names.key() }}
-</section>
+    <p class="ladder-note">Expected operations are Certicom's published estimates, from their
+      <a href="{{ catalog_source }}">{{ catalog_date|longdate }} report</a>; they already include the
+      negation and Frobenius savings. <a href="/algorithms">What each attack needs from a curve</a> ·
+      <a href="/status">Project activity</a>.</p>
+  </section>
 
-<dl class="stats" aria-label="Project figures">
-  <div class="stat"><dt>Open challenges</dt><dd>{{ accepting if snapshot else "—" }}
-    <small>{% if snapshot %}of {{ unsolved }} unsolved challenges{% else %}Live count unavailable{% endif %}</small></dd></div>
-  <div class="stat progress-summary"><dt>ECC2K-130 progress</dt><dd>{{ work.summary(k130_row) }}</dd></div>
-  <div class="stat"><dt>Archived points</dt><dd>{% if snapshot %}{{ "{:,}".format(snapshot.total_archived_points + imported) }}{% else %}—{% endif %}<small>{% if imported %}incl. {{ "{:,}".format(imported) }} from the earlier run{% else %}distinguished points stored{% endif %}</small></dd></div>
-  <div class="stat"><dt>Active runs</dt><dd>{% if snapshot %}{{ "{:,}".format(open_rows|sum(attribute="recent_runs_24h")) }}{% else %}—{% endif %}<small>seen in the last 24 hours</small></dd></div>
-</dl>
+  <section class="closers" id="how">
+    <div>
+      <h3>Put spare compute to work</h3>
+      <p>One program walks one curve and uploads the rare points it finds. It keeps a local
+        checkpoint, survives a preempted cloud GPU, and needs only outbound HTTPS.</p>
+      <a class="go" href="/install">Install a worker →</a>
+    </div>
+    <div>
+      <h3>How the work is checked</h3>
+      <p>Points are checked for shape on upload and sampled for replay against an independent
+        implementation. Any candidate key is recomputed and tested against the published target
+        before anything is announced.</p>
+      <a class="go" href="/algorithms#checks">Read the verification design →</a>
+    </div>
+  </section>
 
-<section class="section" id="how">
-  <div class="section-head"><h2>How to take part</h2><p class="muted">{% if multicurve_enabled %}Three steps. The <a href="/install">install page</a> has the command for each system.{% else %}About ten minutes if Docker and the NVIDIA Container Toolkit are already installed.{% endif %}</p></div>
-  {% if multicurve_enabled %}
-  <ul class="setup-options" aria-label="Worker setup guides">
-    <li><a href="/install#linux"><strong>Linux</strong><span>One command, CPU or NVIDIA GPU; or Docker</span></a></li>
-    <li><a href="/install#macos"><strong>macOS</strong><span>One command, GPU through Metal</span></a></li>
-    <li><a href="/install#windows"><strong>Windows</strong><span>One PowerShell command, x64 or ARM64</span></a></li>
-  </ul>
-  {% endif %}
-  <ol class="steps">
-    <li><h3>Get a key</h3><p>Sign in with GitHub and create an API key. You can revoke it at any time.</p></li>
-    <li><h3>Start the worker</h3><p>{% if multicurve_enabled %}Run the one-line installer for your system from the <a href="/install">install page</a>, or let a <a href="/docs/agents">coding agent</a> do it.{% else %}Use the <code>docker run</code> command shown on your dashboard. It runs on a local GPU, Modal, RunPod or any host with persistent storage.{% endif %}</p></li>
-    <li><h3>Points are checked</h3><p>The worker uploads distinguished points. The server checks them, stores them and compares them with every other worker's points.</p></li>
-  </ol>
-</section>
-
-<section class="section two" id="method">
-  <div>
-    <h2>How the search works</h2>
-    <p>Each challenge gives a curve, a base point G and a target point Q. The goal is the integer d with Q = dG. No published attack on these curves beats a square-root search, so the project runs one: a pseudo-random walk where every point is a known combination aG + bQ. When two walks reach the same point, the two combinations give d.</p>
-    <p>Storing every step is impossible, so workers report only <em>distinguished points</em>: points with a rare property that is cheap to test, such as a low Hamming weight on ECC2K-130. Two walks that meet stay together and reach the same next distinguished point, so the server only has to compare those.</p>
-    {% set k130 = challenges|selectattr("id", "equalto", "ecc2k-130")|first %}
-    <p class="note">Expected work for ECC2K-130 is about {{ k130.estimated_operations_log2|pow2 }} curve operations ({{ k130.estimated_operations_2009 }}, Certicom's 2009 estimate).{% if flagship and flagship.estimated_work_log2 is not none %} The points stored so far, including the earlier private run's, represent about {{ flagship.estimated_work_log2|pow2 }} of them.{% endif %} At the 15.4 billion steps a second recorded for one RTX PRO 6000, that is about four GPU-years.</p>
-    <p><a href="/algorithms">Every known ECDLP algorithm, why none of them beats this one here, and how the GPU kernels make each step cheap</a></p>
-  </div>
-  <div class="panel">
-    <h3>What gets checked</h3>
-    <ul class="plain">
-      {% if multicurve_enabled %}<li>Every uploaded point is checked against the curve equation and its stated relation R = aG + bQ before it is indexed.</li>{% endif %}
-      <li>{% if multicurve_enabled %}ECC2K-130 workers on the original walk: one record from the{% else %}One record from the{% endif %} first batch of every run is replayed independently. Later batches are sampled at random, 1 in 128.</li>
-      <li>A failed replay suspends the run, revokes its key and removes its points from collision search.</li>
-      <li>Any collision is recomputed from both trails, and the resulting d is checked against the published Q before it is reported.</li>
-    </ul>
-    <p class="note">Raw uploads and check results are kept so the work can be audited later.</p>
-  </div>
-</section>
-
-<section class="section two" id="code">
-  <div>
-    <h2>Work on the code</h2>
-    <p>The website, worker, verifier and infrastructure are in one public repository. Faster kernels, independent checks of the verifier and reviews of the protocol are all useful.</p>
-    <div class="actions"><a class="button ghost" href="/docs/project">Project overview</a></div>
-  </div>
-  <ul class="links">
-    <li><a href="/docs/contributing">Contributing guide</a><br><span class="note">Local setup, tests and what a good pull request looks like.</span></li>
-    <li><a href="/docs/problems">Open problems</a><br><span class="note">Known gaps before the search can scale up.</span></li>
-    <li><a href="/docs/running-a-worker">Running a worker</a><br><span class="note">Every recipe in full: Compose, Kubernetes, systemd, Podman, Slurm and Modal.</span></li>
-    <li><a href="/help">Help</a><br><span class="note">Common worker errors, keys and checkpoints.</span></li>
-  </ul>
-</section>
+</div>
 {% endblock %}

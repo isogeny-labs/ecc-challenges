@@ -70,6 +70,22 @@ jobs:
       - run: python -m pip install '.[test]'
       - name: Browser layout, accessibility, navigation and analytics checks
         run: |
+          # This runner's workspace is reused and is not emptied between jobs
+          # (the Linux fleet has a job-started hook that empties it; this one
+          # does not), so a node_modules left behind can belong to another
+          # user. Measured on 2026-12-30, with that directory owned by someone
+          # else: checkout's `git clean -ffdx` warns, exits 1 and leaves it;
+          # `npm ci` then dies `EACCES`, exit 243 -- twice that day, on two
+          # unrelated branches. `rm -rf` cannot clear it, and nor can a move to
+          # $RUNNER_TEMP: renaming a directory into a new parent needs write
+          # access to the directory itself, to update its `..`. A rename inside
+          # frontend-qa does not, so that is what clears the way.
+          rm -rf frontend-qa/node_modules.stale.* 2>/dev/null || true
+          if [ -e frontend-qa/node_modules ]; then
+            stale="frontend-qa/node_modules.stale.$$"
+            mv frontend-qa/node_modules "$stale"
+            rm -rf "$stale" 2>/dev/null || echo "::warning::frontend-qa/node_modules belongs to another user on this runner and could not be removed; it is parked at $stale and this job carried on. Clear the runner's workspace and give it back to the runner user."
+          fi
           npm ci --prefix frontend-qa --ignore-scripts --no-audit --no-fund
           frontend-qa/node_modules/.bin/playwright install --only-shell chromium
           npm test --prefix frontend-qa
@@ -133,7 +149,12 @@ jobs:
 
   check:
     name: check
-    if: ${{ (always()) && ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) }}
+    # Not always(): that runs the gate during a cancellation too, where the
+    # needs.*.result read below is "cancelled", the assertion fails and the
+    # superseded run reports a failed job. !cancelled() still runs the gate
+    # when a dependency fails or is skipped, so a genuine failure is still
+    # caught. Matches isogeny-labs/otto .github/workflows/ci.yml.
+    if: ${{ (!cancelled()) && ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) }}
     needs: [integration, frontend, static, images]
     runs-on: ${{ vars.RUNS_ON || 'wrx90' }}
     timeout-minutes: 5

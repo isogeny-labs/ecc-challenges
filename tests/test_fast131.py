@@ -314,9 +314,10 @@ def test_a_run_pinned_to_a_superseded_descriptor_keeps_its_namespace(campaign):
         rebuilt = pinned_namespace(campaign, manifest)
         assert rebuilt.id == manifest["namespace_id"]
         # Exactly the gateway's check, which decides 503 or not. It reads the
-        # cached `_public_canonical`, not public(), so compare what it compares:
-        # #115 left that cache holding the current manifest (service.py _run,
-        # pipeline.py), and public() alone does not notice.
+        # manifest bytes cached at construction, so compare that field, not a
+        # freshly rendered public(): they are the same only if every value
+        # derived from the id was derived from the right one.
+        assert rebuilt._public_canonical == canonical(manifest)
         assert canonical(rebuilt.public()) == canonical(manifest)
         assert rebuilt._public_canonical == canonical(manifest)
         # The worker's: a saved state directory names its namespace by id.
@@ -333,16 +334,20 @@ def test_a_run_pinned_to_a_superseded_descriptor_keeps_its_namespace(campaign):
 
 @pytest.mark.parametrize("campaign", CURVES)
 def test_a_superseded_namespace_keeps_nothing_cached_from_the_current_one(campaign):
-    """Whatever is cached from the id has to be rebound when the id is.
+    """Every value cached from the id must come from this namespace's own id.
 
-    #115 hoisted two such caches into __init__ for speed -- the trail-start
-    prefix and the canonical manifest -- while _supersede went on setting the
-    id alone. A superseded namespace then derived the *current* namespace's
-    trail starts, so points a pinned run had uploaded no longer matched the
-    starts they were checked against, and it answered the gateway's manifest
-    comparison with the current manifest, which is a 503 on every request that
-    run makes. The first half showed up as a failing negative control in the
-    test above; the second half had no test at all.
+    The constructor derives the id and then caches from it: `_start_prefix`
+    for trail starts and `_public_canonical` for the manifest the gateway
+    compares. Nothing recomputes either, so a revision applied after that
+    point leaves a superseded namespace deriving the *current* namespace's
+    trail starts -- points a pinned run uploaded no longer match the starts
+    they were checked against -- and answering the gateway with the current
+    manifest, which is a 503 for the rest of that run's life. #115 created
+    exactly that gap by hoisting both caches into __init__ while the revision
+    was still applied afterwards.
+
+    The test above would catch it through behaviour; this one states the
+    invariant, so a cache added after the hash fails here and says why.
     """
     current = namespace(campaign)
     older = superseded_namespaces(campaign)

@@ -261,15 +261,16 @@ def test_missing_live_figures_do_not_imply_availability(path):
         response = client.get(path)
     assert response.status_code == 200
     html = response.text
-    assert "<dt>Open challenges</dt><dd>—" in html
-    assert "Live count unavailable" in html
     assert "Not open yet" not in html
-    assert html.count(">Status unavailable</a>") == 14
+    assert html.count("Status unavailable") == 14
     assert 'aria-labelledby="catalogue-title"' in html
     assert 'id="catalogue-title"' in html
     if path == "/":
         assert "Live figures are unavailable" in html
+        assert "<dt>Open challenges</dt>" not in html
     else:
+        assert "<dt>Open challenges</dt><dd>—" in html
+        assert "Live count unavailable" in html
         assert "Update time unavailable." in html
         assert "unavailable UTC" not in html
 
@@ -279,3 +280,35 @@ def test_home_dates_the_displayed_snapshot():
         html = client.get("/").text
     assert re.search(r'Project figures as of <time datetime="[^"]+">[\d :-]+ UTC</time>', html)
     assert "Live count unavailable" not in html
+
+
+@pytest.mark.parametrize("name", sorted(
+    n for n in TEMPLATES.env.list_templates() if n.endswith(".html")))
+def test_shell_copy_blocks_never_start_a_line_with_a_comment(name):
+    """A pasted '#' line breaks the block in zsh, which is the macOS default.
+
+    zsh leaves `interactivecomments` off, so a comment pasted into an
+    interactive shell is executed rather than ignored. Reproduced on zsh 5.9:
+    '# once: developer tools and a current Python' gives
+    "zsh: command not found: #", and a comment containing parentheses, such as
+    '# once: build tools (Debian/Ubuntu shown; ...)', is worse still —
+    "zsh: parse error near ')'". bash ignores both, which is why this only ever
+    showed up for people on a Mac.
+
+    Explanatory notes belong in the prose above the block, where they cannot be
+    copied. PowerShell blocks are exempt: '#' is a comment there, interactively
+    too.
+    """
+    source = TEMPLATES.env.loader.get_source(TEMPLATES.env, name)[0]
+    for block in re.findall(r"<pre[^>]*>(.*?)</pre>", source, re.S):
+        text = re.sub(r"<[^>]+>", "", block)
+        text = re.sub(r"\{%.*?%\}|\{\{.*?\}\}", "X", text, flags=re.S)
+        lines = [line for line in text.split("\n") if line.strip()]
+        powershell = any(line.lstrip().startswith(("irm ", "winget ", "$env:"))
+                         for line in lines)
+        if powershell:
+            continue
+        commented = [line for line in lines if line.lstrip().startswith("#")]
+        assert not commented, (
+            f"{name}: shell copy block starts a line with a comment, which "
+            f"errors when pasted into interactive zsh: {commented[0]!r}")

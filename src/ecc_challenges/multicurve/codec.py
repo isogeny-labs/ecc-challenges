@@ -131,7 +131,7 @@ class Record:
 
 class Namespace:
     def __init__(self, campaign: str, dp_bits: int | None = None, walk_version: int | str | None = None,
-                 *, walk: str | None = None, instance=None):
+                 *, walk: str | None = None, instance=None, superseded_fields: dict | None = None):
         self.instance = instance if instance is not None else get_instance(campaign)
         if walk is not None:
             if walk_version is not None:
@@ -231,6 +231,13 @@ class Namespace:
                 "jump_coefficients": [[hex(a), hex(b)] for a, b in self.coefficients],
                 "automorphism_quotient": "negation", "max_trail_steps": MAX_TRAIL_STEPS,
             }
+        if superseded_fields:
+            # An earlier revision of this walk's descriptor (SUPERSEDED_WALKS).
+            # It has to be in place here, before the binding is hashed: the id
+            # and everything cached from it -- the trail-start prefix and the
+            # manifest bytes the gateway compares -- are derived just below and
+            # never recomputed.
+            self.walk.update(superseded_fields)
         self.binding = {
             "protocol": 2, "campaign": campaign,
             "instance_sha256": self.instance.instance_sha256,
@@ -240,7 +247,9 @@ class Namespace:
                       "field_bytes": self.field_bytes, "scalar_bytes": self.scalar_bytes,
                       "record_bytes": self.record_bytes},
         }
-        self._bind_identity()
+        self.id = hashlib.sha256(canonical(self.binding)).hexdigest()
+        self._id_bytes = bytes.fromhex(self.id)
+        self._start_prefix = b"ecc-start-v2:" + self._id_bytes
         self._coord_limit = (
             self.instance.modulus if self.instance.field_kind == "prime" else 1 << self.instance.bits
         )
@@ -248,30 +257,7 @@ class Namespace:
             (self.instance.modulus - 1) // 2 if self.instance.field_kind == "prime" else 0
         )
         self._dp_mask = (1 << self.dp_bits) - 1
-
-    def _bind_identity(self) -> None:
-        """Set the id and every value cached from it.
-
-        `_start_prefix` and `_public_canonical` are caches of the id and the
-        binding, so whatever changes one has to come through here. Setting the
-        id alone leaves a superseded namespace deriving the *current*
-        namespace's trail starts -- so the points a pinned run uploaded no
-        longer match the starts they were checked against -- and answering the
-        gateway's manifest comparison with the current manifest, which is a 503
-        for every request that run makes for the rest of its life.
-        """
-        self.id = hashlib.sha256(canonical(self.binding)).hexdigest()
-        self._id_bytes = bytes.fromhex(self.id)
-        self._start_prefix = b"ecc-start-v2:" + self._id_bytes
         self._public_canonical = canonical(self.public())
-
-    def _supersede(self, fields: dict) -> None:
-        """Restore an earlier revision of this walk's descriptor and re-derive
-        the id from it. Only the rebuild paths below call this: `binding` holds
-        the same dict as `walk`, and the id a run registered under is the one
-        its trail starts come from."""
-        self.walk.update(fields)
-        self._bind_identity()
 
     def public(self) -> dict:
         return {**self.binding, "namespace_id": self.id, "instance": self.instance.public(),
@@ -566,10 +552,8 @@ def _superseded(campaign: str, dp_bits: int, version: int) -> tuple[Namespace, .
     for revision in SUPERSEDED_WALKS:
         if revision["walk"] != WALK_IDS.get(version):
             continue
-        # Not the shared current object: _supersede rewrites what it is given.
-        older = Namespace(campaign, dp_bits, version)
-        older._supersede(revision["fields"])
-        rebuilt.append(older)
+        rebuilt.append(Namespace(campaign, dp_bits, version,
+                                 superseded_fields=revision["fields"]))
     return tuple(rebuilt)
 
 

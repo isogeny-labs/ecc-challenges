@@ -30,10 +30,18 @@ def test_check_entry_point_covers_all_curves_without_key_or_worker_state(engine,
         env=check_environment(engine, tmp_path, "cpu"),
         capture_output=True, text=True, timeout=600)
     assert result.returncode == 0, result.stderr
+    # One JSON object and nothing else: a second one printed alongside it (the
+    # v4 escape control used to) makes every caller's json.loads fail.
     summary = json.loads(result.stdout)
     assert summary["campaigns_checked"] == 24
     assert summary["checks"] == 168
     assert summary["backends_checked"] == ["cpu"]
+    # The v4 cycle-escape control reports through the same object.
+    v4 = summary["v4_escape_checks"]
+    assert {row["campaign"] for row in v4} == {"ecc2-131", "eccp-131"}
+    assert all(row["backend"] == "cpu" for row in v4)
+    assert all(row.get("dp16_distinguished", 100) >= 100 for row in v4)
+    assert all(row.get("period2_at_65536", 0) <= 64 for row in v4)
     receipt = json.loads((tmp_path / "controls/receipt.json").read_text())
     assert receipt["all_24_campaigns"]
     assert receipt["engine_sha256"]["cpu"] == hashlib.sha256(engine.read_bytes()).hexdigest()

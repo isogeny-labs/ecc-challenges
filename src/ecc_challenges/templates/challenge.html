@@ -25,13 +25,9 @@
 {% else %}
 <dl class="stats" aria-label="Challenge summary">
   <div class="stat"><dt>Status</dt><dd>{% if is_open %}Accepting work<small>worker points accepted here</small>{% else %}Not open yet<small>not accepting worker points</small>{% endif %}</dd></div>
-  <div class="stat"><dt>Expected operations</dt><dd>{{ work.expected(challenge) }}<small>Certicom 2009: {{ challenge.estimated_operations_2009 or "—" }}</small></dd></div>
   <div class="stat progress-summary"><dt>Progress</dt><dd>{{ work.summary(status) }}</dd></div>
+  <div class="stat"><dt>Expected operations</dt><dd>{{ work.expected(challenge) }}<small>Certicom 2009 estimate</small></dd></div>
   <div class="stat"><dt>Collision odds</dt><dd>{% if est and est.estimated_completion_probability_percent is defined %}{{ est.estimated_completion_probability_percent|percent }}<small>chance rho would have hit one by now</small>{% else %}—<small>after the work so far</small>{% endif %}</dd></div>
-  <div class="stat"><dt>Archived points</dt><dd>{% if status and is_open %}{{ "{:,}".format((status.received_points or 0) + (status.historical_points or 0)) }}{% else %}—{% endif %}<small>{% if status and status.historical_points %}includes the imported archive{% else %}gateway total{% endif %}{% if status and status.generic_verified_points is not none %}; {{ "{:,}".format(status.generic_verified_points) }} verified{% endif %}</small></dd></div>
-  <div class="stat"><dt>Runs</dt><dd>{% if status and is_open %}{{ "{:,}".format(status.total_runs or 0) }}{% else %}—{% endif %}<small>registered here</small></dd></div>
-  <div class="stat"><dt>Active 24 h</dt><dd>{% if status and is_open %}{{ "{:,}".format(status.recent_runs_24h or 0) }}{% else %}—{% endif %}<small>recent runs</small></dd></div>
-  <div class="stat"><dt>Queued</dt><dd>{% if status and is_open %}{{ "{:,}".format(status.pending_batches or 0) }}{% else %}—{% endif %}<small>batches awaiting checks</small></dd></div>
 </dl>
 
 {% if is_open and status and status.expected_operations_log2 is not none and challenge.estimated_operations_log2 and (status.expected_operations_log2 - challenge.estimated_operations_log2)|abs > 0.1 %}
@@ -42,7 +38,7 @@
 {% if not challenge.solved_in_2009 and not is_open %}
 <div class="panel gap-top">
   <h2>Contribution is not open yet</h2>
-  <p class="muted">This challenge is listed for reference, but its worker and independent verifier are not enabled on the public gateway. Points from another campaign cannot be submitted here.</p>
+  <p class="muted">This challenge is listed for reference and is not currently accepting contributions. Choose an open challenge to take part.</p>
 </div>
 {% elif is_open and not challenge.solved_in_2009 %}
 <div class="panel gap-top">
@@ -54,8 +50,10 @@
 </div>
 {% endif %}
 
-<section class="section">
-  <div class="section-head"><h2>Published parameters</h2><p class="muted">Canonical values from the pinned challenge registry.</p></div>
+<details class="disclosure">
+  <summary>Published curve parameters</summary>
+  <div class="disclosure-body">
+  <p class="muted">Canonical values from the pinned challenge registry.</p>
   <div class="table-wrap" tabindex="0"><table class="parameter-table" aria-label="Published challenge parameters">
     <tbody>
       <tr><th scope="row">Field</th><td><code>{{ parameters.modulus }}</code><span class="field-basis">{% if parameters.field_kind == "binary" %}Polynomial basis{% else %}Prime modulus{% endif %}</span></td></tr>
@@ -70,7 +68,8 @@
     </tbody>
   </table></div>
   <p class="table-note">Source: <a href="{{ catalog_source }}">Certicom's 2009 challenge document</a>. Solve dates are from its section 6.1.</p>
-</section>
+  </div>
+</details>
 
 <nav class="page-shortcuts" aria-label="Browse Certicom challenges">
   <a href="/status#challenges">All 24 challenges</a>
