@@ -28,7 +28,7 @@ env:
 
 jobs:
   deploy:
-    runs-on: ${{ vars.RUNS_ON || 'wrx90' }}
+    runs-on: ecc-gke-small
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
