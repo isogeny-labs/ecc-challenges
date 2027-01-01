@@ -82,6 +82,7 @@ def progress(walks: list[Walk], expected_log2: float, window_hours: int) -> dict
         "expected_work_percent": 100 * sqrt(share),
         "estimated_completion_probability_percent": -100 * expm1(-pi / 4 * share),
         "points_per_hour": round(sum(w.recent for w in walks) / window_hours, 1),
+        "points_per_second": sum(w.recent for w in walks) / (window_hours * 3600),
         "operations_per_second_log2": round(log2(per_hour / 3600), 2) if per_hour else None,
         "hours_to_expected_work": hours,
     }

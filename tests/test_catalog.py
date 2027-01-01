@@ -99,6 +99,7 @@ def test_catalog_site_status_and_fail_closed_registration():
         ecc2k130 = status["campaigns"][6]
         assert ecc2k130["historical_points"] == 338_034_791
         assert ecc2k130["points_per_hour"] == 2.0
+        assert ecc2k130["points_per_second"] == 2 / 3600
         # Public runs alone; the imported run is reported separately, never folded in.
         # DP32 on the sigma walk is Hamming weight <= 32: one step in 2^28.41, not 2^32.
         assert ecc2k130["estimated_work_operations"] == 10 * 2.0 ** -SIGMA_DP_LOG2
@@ -269,6 +270,9 @@ def test_progress_estimate_and_collision_probability():
     # 1 - exp(-pi/16) for half the expected work.
     assert abs(half["estimated_completion_probability_percent"] - 17.83) < 0.01
     assert half["points_per_hour"] == 1000
+    slow = progress(walk(1, 1), math.log2(expected), 24)
+    assert slow["points_per_hour"] == 0.0
+    assert slow["points_per_second"] == 1 / 86400
     assert abs(half["operations_per_second_log2"] - math.log2(1000 * 2**32 / 3600)) < 0.01
     assert abs(half["hours_to_expected_work"] - expected / 2 / (1000 * 2**32)) < 1
     assert progress([], math.log2(expected), 24)["estimated_work_log2"] is None

@@ -4,7 +4,7 @@ import axe from 'axe-core';
 const port = process.env.GITHUB_RUN_ID ? 12000 + Number(process.env.GITHUB_RUN_ID) % 30000 : 8765;
 const origin = `http://127.0.0.1:${port}`;
 const tag = 'https://www.googletagmanager.com/gtm.js?id=GTM-KTWXXVPF';
-const paths = ['/', '/status', '/leaderboard', '/algorithms', '/docs', '/docs/contributing', '/help', '/challenges/eccp-131', '/results/ecc2k-95'];
+const paths = ['/', '/install', '/status', '/leaderboard', '/algorithms', '/docs', '/docs/contributing', '/help', '/challenges/eccp-131', '/results/ecc2k-95'];
 
 test.beforeEach(async ({page, context}) => {
   const unexpected = [], tags = [];
@@ -65,27 +65,45 @@ for (const path of paths) {
   });
 }
 
-test('the ladder filters fixed challenges from the keyboard', async ({page}) => {
-  // The collection is the ladder rows ("rung"), sorted by expected work, easiest
-  // first; it was a card grid until the home page was rebuilt around the search.
-  // The modes are Open / All / Solved, in that order, as a segmented radiogroup.
+test('the collection filters fixed challenges from the keyboard', async ({page}) => {
   await page.goto(origin + '/');
-  const board = page.getByRole('region', {name: /The ladder/});
-  const rows = board.locator('a.rung:visible');
+  const board = page.getByRole('region', {name: /Choose a challenge/});
+  const rows = board.locator('a.challenge-card:visible');
   await expect(rows).toHaveCount(14);
   await expect(rows.first()).toContainText('ECC2K-130');
-  await expect(rows.first()).toContainText('Accepting');
+  await expect(rows.first()).toContainText('Accepting work');
   expect(await board.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 
-  await page.getByRole('radio', {name: 'Open'}).focus();
+  await page.getByRole('radio', {name: 'Unsolved (14)'}).focus();
   await page.keyboard.press('ArrowRight');
   await expect(rows).toHaveCount(24);
-  await expect(board.locator('a.rung[href^="/results/"]:visible')).toHaveCount(10);
+  await expect(board.locator('a.challenge-card[href^="/results/"]:visible')).toHaveCount(10);
   await page.keyboard.press('ArrowRight');
   await expect(rows).toHaveCount(10);
-  await expect(board.locator('a.rung[href^="/results/"]:visible')).toHaveCount(10);
+  await expect(board.locator('a.challenge-card[href^="/results/"]:visible')).toHaveCount(10);
   await rows.first().click();
   await expect(page).toHaveURL(/\/results\/ecc2-79$/);
+});
+
+test('open challenges show live work and point rate without a featured card', async ({page}) => {
+  await page.goto(origin + '/');
+  const card = page.locator('a.challenge-card[href="/challenges/ecc2k-130"]');
+  await expect(card).toContainText('of expected work');
+  await expect(card).toContainText('points/sec');
+  await expect(page.locator('.challenge-card.featured')).toHaveCount(0);
+  await card.evaluate(el => el.setAttribute('data-before-refresh', 'true'));
+  await page.getByRole('button', {name: 'Refresh now'}).click();
+  await expect(page.locator('a.challenge-card[href="/challenges/ecc2k-130"]')).not.toHaveAttribute('data-before-refresh', 'true');
+});
+
+test('contribution benchmarks cite measured hardware and use the shared accent', async ({page}) => {
+  await page.goto(origin + '/');
+  const homeAccent = await page.locator('html').evaluate(el => getComputedStyle(el).getPropertyValue('--accent').trim());
+  await page.goto(origin + '/install');
+  await expect(page.locator('#hardware-benchmarks')).toContainText('Apple M4 Pro');
+  await expect(page.locator('#hardware-benchmarks')).toContainText('1,004,386');
+  await expect(page.locator('#hardware-benchmarks')).toContainText('Rate pending');
+  expect(await page.locator('html').evaluate(el => getComputedStyle(el).getPropertyValue('--accent').trim())).toBe(homeAccent);
 });
 
 test('menu and documentation links work with a keyboard', async ({page}) => {
