@@ -56,10 +56,22 @@ was made deliberately:
   does the deploy job itself, which runs there too. The gate adds no new
   single point of failure -- it shares the existing one.
 - `python -m pytest tests/ -q` is the part of the suite that needs no
-  database, no GPU and no self-hosted hardware: 506 passed, 89 skipped in 69 s
-  on a 2-core container (measured 2027-01-01, commit `dc145df` plus this
-  change). It is installed editable so that `tests/test_rust_accel.py`
-  exercises the native accelerator rather than skipping it.
+  database, no GPU and no self-hosted hardware. Measured on the runner
+  (`ecc-gke-small-runner-96lvl`, 2027-01-01T21:59Z): **506 passed, 89 skipped,
+  pytest 140 s, whole job 3 min 15 s** including checkout, `setup-python` and
+  the editable install. That is what a release now costs. It is installed
+  editable so that `tests/test_rust_accel.py` exercises the native accelerator
+  instead of skipping it.
+
+  The gate's first run on that runner failed 15 tests, all in
+  `tests/test_installer.py` and `tests/test_installer_script.py`. Both build a
+  trimmed environment for the `sh` they run and trimmed `LD_LIBRARY_PATH` with
+  it, so a `python3` from a tool cache -- a shared build -- could not find
+  `libpython` and exited 127, which `install.sh` then reported as
+  "missing: python3>=3.10". A host with a system `python3`, such as `wrx90`,
+  never saw it. The suite had in effect only ever run in one place. That is
+  worth knowing about a gate: its first honest run on new hardware is also a
+  portability test of the suite.
 
 The gate runs on the pull request as well as on the push to `main`, so its
 verdict is visible before the merge rather than only after it. A pull request's
