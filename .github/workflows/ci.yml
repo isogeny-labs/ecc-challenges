@@ -80,12 +80,32 @@ jobs:
           # $RUNNER_TEMP: renaming a directory into a new parent needs write
           # access to the directory itself, to update its `..`. A rename inside
           # frontend-qa does not, so that is what clears the way.
-          rm -rf frontend-qa/node_modules.stale.* 2>/dev/null || true
-          if [ -e frontend-qa/node_modules ]; then
+          #
+          # On 2026-12-31 the job died `EACCES` on node_modules/.bin/playwright
+          # again, on two unrelated branches, while this block printed nothing
+          # at all: its `rm` error went to /dev/null, and nothing recorded what
+          # was on disk. That failure is not diagnosable from its log, so the
+          # errors are kept now and the state is logged before npm runs. None
+          # of this makes a foreign directory removable; it makes the next
+          # occurrence say which path and which owner stopped it.
+          rm -rf frontend-qa/node_modules.stale.* || true
+          if [ -e frontend-qa/node_modules ] || [ -L frontend-qa/node_modules ]; then
+            # Renaming needs write access to frontend-qa. Without it the job
+            # cannot continue either, since npm could not create node_modules,
+            # so say why rather than die on a bare `mv:` line.
+            if [ ! -w frontend-qa ]; then
+              echo "::error::frontend-qa is not writable by $(id -un) on this runner, so the leftover node_modules cannot be moved aside. Clear the runner's workspace and give it back to the runner user."
+              ls -ld frontend-qa frontend-qa/node_modules
+              exit 1
+            fi
             stale="frontend-qa/node_modules.stale.$$"
             mv frontend-qa/node_modules "$stale"
-            rm -rf "$stale" 2>/dev/null || echo "::warning::frontend-qa/node_modules belongs to another user on this runner and could not be removed; it is parked at $stale and this job carried on. Clear the runner's workspace and give it back to the runner user."
+            rm -rf "$stale" || echo "::warning::frontend-qa/node_modules belongs to another user on this runner and could not be removed; it is parked at $stale and this job carried on. Clear the runner's workspace and give it back to the runner user."
           fi
+          # What npm is about to write into, so an EACCES here is explicable.
+          echo "runner user: $(id -un)"
+          ls -ld frontend-qa
+          ls -ld frontend-qa/node_modules 2>&1 || true
           npm ci --prefix frontend-qa --ignore-scripts --no-audit --no-fund
           frontend-qa/node_modules/.bin/playwright install --only-shell chromium
           npm test --prefix frontend-qa
