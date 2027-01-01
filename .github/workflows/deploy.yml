@@ -1,0 +1,190 @@
+name: Deploy the site
+
+# Why this exists: merging a pull request used to change nothing on
+# ecc-challenges.com. The site is a docker compose stack on a Compute Engine
+# VM, deployed by hand, so the live build drifted days behind main (PRs #116,
+# #117, #118, #121, #123 and #124 were all merged and none was serving).
+# This workflow makes a merge to main the deploy.
+#
+# Credentials: none are stored. The job proves its identity to Google with the
+# GitHub OIDC token minted for the run and exchanged through Workload Identity
+# Federation, and the provider only accepts this repository on refs/heads/main
+# (deploy/gcp/setup.sh). There is no key in the repository, in GitHub secrets
+# or on a laptop.
+#
+# Setup, the host-side contract and the rollback path: deploy/gcp/README.md.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit or branch to deploy, instead of the head of main
+        required: false
+        type: string
+
+# One deploy at a time, and never cancel one in flight: a rollout interrupted
+# between `pull` and `up` leaves the stack half-moved.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ${{ vars.RUNS_ON || 'wrx90' }}
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: ${{ vars.ECC_PUBLIC_ORIGIN || 'https://ecc-challenges.com' }}
+    env:
+      PROJECT: ${{ vars.GCP_PROJECT_ID }}
+      PROJECT_NUMBER: ${{ vars.GCP_PROJECT_NUMBER }}
+      REGION: ${{ vars.GCP_REGION }}
+      AR_REPOSITORY: ${{ vars.GCP_AR_REPOSITORY || 'ecc-challenges' }}
+      WIF_POOL: ${{ vars.GCP_WIF_POOL || 'github' }}
+      WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER || 'ecc-challenges' }}
+      DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA }}
+      VM_NAME: ${{ vars.GCP_VM_NAME }}
+      VM_ZONE: ${{ vars.GCP_VM_ZONE }}
+      COMPOSE_DIR: ${{ vars.ECC_COMPOSE_DIR || '/opt/ecc-challenges' }}
+      PUBLIC_ORIGIN: ${{ vars.ECC_PUBLIC_ORIGIN || 'https://ecc-challenges.com' }}
+    steps:
+      # Everything this job needs is a repository variable, and an unset one
+      # expands to the empty string: without this check the run would get as
+      # far as talking to Google before failing on something unreadable.
+      - name: Check the deploy is configured
+        run: |
+          missing=
+          for name in PROJECT PROJECT_NUMBER REGION DEPLOY_SA VM_NAME VM_ZONE; do
+            eval "value=\$$name"
+            [ -n "$value" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Unset repository variables:$missing"
+            echo "Run deploy/gcp/setup.sh and set the variables it prints." >&2
+            exit 1
+          fi
+          for tool in gcloud docker; do
+            command -v "$tool" >/dev/null || {
+              echo "::error::$tool is not installed on this runner"
+              echo "The deploy runner needs the Google Cloud CLI and Docker; see deploy/gcp/README.md." >&2
+              exit 1
+            }
+          done
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Resolve the commit being deployed
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # Workload Identity Federation, with no third-party action in the path
+      # that handles the credential. gcloud reads the GitHub OIDC token from a
+      # file and exchanges it itself.
+      - name: Authenticate to Google Cloud
+        run: |
+          set -eu
+          audience="//iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/$WIF_POOL/providers/$WIF_PROVIDER"
+          token_file="$RUNNER_TEMP/gcp-oidc-token"
+          config="$RUNNER_TEMP/gcp-credentials.json"
+          umask 077
+
+          curl --fail --silent --show-error \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$audience" \
+            | python3 -c 'import json,sys; sys.stdout.write(json.load(sys.stdin)["value"])' \
+            > "$token_file"
+
+          python3 - "$config" "$audience" "$token_file" "$DEPLOY_SA" <<'PY'
+          import json, sys
+          config, audience, token_file, sa = sys.argv[1:5]
+          json.dump({
+              "type": "external_account",
+              "audience": audience,
+              "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+              "token_url": "https://sts.googleapis.com/v1/token",
+              "service_account_impersonation_url":
+                  f"https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/{sa}:generateAccessToken",
+              "credential_source": {"file": token_file, "format": {"type": "text"}},
+          }, open(config, "w"))
+          PY
+
+          gcloud auth login --cred-file="$config" --quiet
+          gcloud config set project "$PROJECT" --quiet
+          echo "CLOUDSDK_CORE_PROJECT=$PROJECT" >> "$GITHUB_ENV"
+          gcloud auth list --filter=status:ACTIVE --format='value(account)'
+
+      - name: Build and push the web and audit images
+        id: build
+        env:
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          set -eu
+          registry="$REGION-docker.pkg.dev"
+          prefix="$registry/$PROJECT/$AR_REPOSITORY"
+
+          gcloud auth print-access-token \
+            | docker login -u oauth2accesstoken --password-stdin "https://$registry"
+
+          for image in web audit; do
+            docker build --pull -f "Dockerfile.$image" \
+              -t "$prefix/$image:$SHA" -t "$prefix/$image:main" \
+              --label "org.opencontainers.image.revision=$SHA" \
+              --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
+              .
+            docker push "$prefix/$image:$SHA"
+            docker push "$prefix/$image:main"
+          done
+
+          # Deploy by digest, not by tag: `main` moves, and a digest names the
+          # exact bytes this run built and nothing else.
+          for image in web audit; do
+            digest=$(gcloud artifacts docker images describe \
+              "$prefix/$image:$SHA" --format='value(image_summary.digest)')
+            [ -n "$digest" ] || { echo "::error::no digest for $image:$SHA"; exit 1; }
+            echo "$image=$prefix/$image@$digest" >> "$GITHUB_OUTPUT"
+            echo "$image -> $prefix/$image@$digest"
+          done
+
+      - name: Roll the images out on the VM
+        env:
+          WEB: ${{ steps.build.outputs.web }}
+          AUDIT: ${{ steps.build.outputs.audit }}
+        run: |
+          set -eu
+          ssh_flags="--zone=$VM_ZONE --project=$PROJECT --tunnel-through-iap --quiet"
+          # shellcheck disable=SC2086
+          gcloud compute scp $ssh_flags deploy/gcp/rollout.sh "$VM_NAME:/tmp/ecc-rollout.sh"
+          # shellcheck disable=SC2086
+          gcloud compute ssh "$VM_NAME" $ssh_flags --command \
+            "sudo /bin/sh /tmp/ecc-rollout.sh --dir '$COMPOSE_DIR' --web '$WEB' --audit '$AUDIT'"
+
+      # The host-side check ran inside the container. This one is the question
+      # a visitor asks: does the public origin serve the commit we just built?
+      - name: Verify the public origin
+        env:
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          set -eu
+          for attempt in 1 2 3 4 5 6; do
+            code=$(curl -sS -o "$RUNNER_TEMP/health.json" -w '%{http_code}' \
+              --max-time 15 "$PUBLIC_ORIGIN/health" || echo 000)
+            if [ "$code" = 200 ]; then
+              echo "$PUBLIC_ORIGIN/health: $(cat "$RUNNER_TEMP/health.json")"
+              echo "deployed ${SHA} to ${PUBLIC_ORIGIN}" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "attempt $attempt: $PUBLIC_ORIGIN/health answered $code"
+            sleep 10
+          done
+          echo "::error::$PUBLIC_ORIGIN/health never answered 200."
+          echo "The VM reported the stack healthy, so suspect Caddy, DNS or the firewall" >&2
+          echo "rather than the new images; deploy/gcp/README.md has the rollback." >&2
+          exit 1

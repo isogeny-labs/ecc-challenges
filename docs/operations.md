@@ -1,5 +1,17 @@
 # Operations and release sequence
 
+> **Where the site actually runs.** `ecc-challenges.com` is served by a
+> `docker compose` stack on a Google Compute Engine VM, with Caddy terminating
+> TLS, and it is deployed by `.github/workflows/deploy.yml` on every push to
+> `main`. For the site's hosting, its release path and its rollback, read
+> [`deploy/gcp/README.md`](../deploy/gcp/README.md) — not this file.
+>
+> The AWS sequence below describes a deployment the public site is not using
+> today. It is kept because the queue, archive, campaign and canary operations
+> in the later sections are still the real ones, and because the account and
+> bucket facts it records are still true. Treat its *release* steps as history
+> until they are either restored or removed.
+
 The public platform belongs in its own AWS account in us-west-2. Squarespace
 manages DNS for ecc-challenges.com. The original ECC2K campaign remains in
 account 590183823895; do not connect the public service to its RDS instance or

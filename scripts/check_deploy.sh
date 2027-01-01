@@ -32,5 +32,6 @@ python3 -c 'import plistlib, sys; plistlib.load(open(sys.argv[1], "rb"))' \
   deploy/launchd/com.ecc-challenges.worker.plist
 
 echo "shell"
-shellcheck deploy/native/install.sh deploy/hpc/ecc-worker.sbatch scripts/check_deploy.sh
+shellcheck deploy/native/install.sh deploy/hpc/ecc-worker.sbatch scripts/check_deploy.sh \
+  deploy/gcp/setup.sh deploy/gcp/rollout.sh
 echo "deploy checks passed"
