@@ -3,6 +3,12 @@
 # existing storage scope, and lets scripts/site_deploy.sh build and roll the
 # images on the VM, throttled so the site stays responsive. Auth is Workload
 # Identity Federation; no keys are stored anywhere.
+#
+# Nothing promotes an image until the `gate` job below passes. That job runs
+# the fast test suite here, on ecc-gke-small -- this workflow's own runner,
+# which executes -- and not on the self-hosted pool ci.yml targets, which has
+# been queueing without running since December. The reasoning, and what this
+# gate does and does not cover, is in docs/release-gate.md.
 name: deploy
 
 on:
@@ -27,7 +33,33 @@ env:
   ZONE: us-west1-a
 
 jobs:
+  # The release gate. A merge to main is a production release, so it runs
+  # before anything is built or promoted on the VM, on the runner this
+  # workflow already uses. `python -m pytest tests/ -q` is the suite that
+  # needs no database, no GPU and no self-hosted hardware; the heavier jobs
+  # (images, browser QA, cfn-lint) stay in ci.yml.
+  gate:
+    name: gate (fast tests)
+    runs-on: ecc-gke-small
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      # Editable, so the Rust accelerator crate stays beside the package it is
+      # imported from and tests/test_rust_accel.py exercises the native path
+      # instead of skipping it.
+      - run: python -m pip install -e '.[test]'
+      - run: python -m pytest tests/ -q
+
   deploy:
+    needs: [gate]
+    # workflow_dispatch can name any ref; a release is main's alone. Without
+    # this, dispatching the gate on a branch would also deploy that branch.
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ecc-gke-small
     timeout-minutes: 30
     steps:
