@@ -38,6 +38,16 @@ def test_every_key_pattern_copy_matches_the_server():
         assert CORE in path.read_text(), f"{path.name} validates a different key format"
 
 
+# The installer tests run sh with a trimmed environment so the test's own
+# settings cannot leak into it. A python3 from a tool cache (setup-python on a
+# CI runner) is a shared build, and without LD_LIBRARY_PATH its loader cannot
+# find libpython: every subprocess then exits 127 and the installer reports
+# python3 as missing. Carry that one variable through when it is set; it says
+# where libpython is, not what the installer should do.
+LOADER = {name: value for name, value in os.environ.items()
+          if name == "LD_LIBRARY_PATH"}
+
+
 def key_problem_script() -> str:
     text = INSTALL_SH.read_text()
     block = text.split("# KEY-CHECK-BEGIN", 1)[1].split("# KEY-CHECK-END", 1)[0]
@@ -45,7 +55,7 @@ def key_problem_script() -> str:
 
 
 def run_key_problem(value: str) -> subprocess.CompletedProcess:
-    env = {"PYTHON": "python3", "PATH": os.environ["PATH"]}
+    env = {"PYTHON": "python3", "PATH": os.environ["PATH"], **LOADER}
     return subprocess.run(["sh", "-c", key_problem_script(), "sh", value],
                           env=env, capture_output=True, text=True, timeout=60)
 

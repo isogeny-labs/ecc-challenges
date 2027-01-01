@@ -53,6 +53,16 @@ LEGACY_STUB_WORKER = textwrap.dedent("""\
     """)
 
 
+# The installer tests run sh with a trimmed environment so the test's own
+# settings cannot leak into it. A python3 from a tool cache (setup-python on a
+# CI runner) is a shared build, and without LD_LIBRARY_PATH its loader cannot
+# find libpython: every subprocess then exits 127 and the installer reports
+# python3 as missing. Carry that one variable through when it is set; it says
+# where libpython is, not what the installer should do.
+LOADER = {name: value for name, value in os.environ.items()
+          if name == "LD_LIBRARY_PATH"}
+
+
 @pytest.fixture
 def sandbox(tmp_path: Path, request):
     """A HOME, a fake curl and a source tarball with a stub native installer.
@@ -96,7 +106,7 @@ def sandbox(tmp_path: Path, request):
     (home / "campaigns.json").write_text('{"multicurve_enabled": false}')
     env = {
         "PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(home),
-        "ECC_CAMPAIGN": "eccp-131", "PYTHON": sys.executable,
+        "ECC_CAMPAIGN": "eccp-131", "PYTHON": sys.executable, **LOADER,
         # These tests pin the no-service path: the command the installer
         # prints and the worker it starts in this terminal. Without it the
         # result would depend on whether the host running the suite has
