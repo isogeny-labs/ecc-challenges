@@ -1,5 +1,3 @@
 node_modules/
-# A node_modules an earlier job left unremovable, parked by ci.yml.
-node_modules.stale.*/
 test-results/
 playwright-report/
