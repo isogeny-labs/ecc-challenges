@@ -7,7 +7,7 @@ import pytest
 
 from ecc_challenges.status import StatusReader
 from test_catalog import application
-from test_results import UnavailableDB
+from test_results import UnavailableDB, home_rungs
 
 
 @pytest.mark.parametrize("mode", ["live", "reversed", "offline"])
@@ -68,11 +68,11 @@ def test_home_rows_keep_all_challenge_links(monkeypatch, mode):
             monkeypatch.setattr(StatusReader, "read", lambda self: snapshot)
         response = client.get("/")
     assert response.status_code == 200
-    rows = re.findall(r'<a class="rung ([^"]+)" href="/(results|challenges)/([^"]+)">', response.text)
+    rows = home_rungs(response.text)
     assert len(rows) == 24
-    assert sum("is-solved" in classes.split() for classes, _, _ in rows) == 10
-    assert all(destination == ("results" if "is-solved" in classes.split() else "challenges") for classes, destination, _ in rows)
-    assert len({campaign for _, _, campaign in rows}) == 24
+    assert sum("is-solved" in classes for classes, _, _, _ in rows) == 10
+    assert all(destination == ("results" if "is-solved" in classes else "challenges") for classes, destination, _, _ in rows)
+    assert len({campaign for _, _, campaign, _ in rows}) == 24
 
 
 def test_curve_families_are_named_in_plain_language():
