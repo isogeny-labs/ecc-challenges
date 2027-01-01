@@ -1,8 +1,8 @@
 # Deploy the public site to the single-host GCP deployment on every merge to
-# main. Builds the web and audit images here (not on the VM, whose CPUs serve
-# the site), ships them through a GCS bucket the VM can read with its existing
-# storage scope, and applies them with scripts/site_deploy.sh over IAP SSH.
-# Auth is Workload Identity Federation; no keys are stored anywhere.
+# main. Packs the commit, ships it through a GCS bucket the VM reads with its
+# existing storage scope, and lets scripts/site_deploy.sh build and roll the
+# images on the VM, throttled so the site stays responsive. Auth is Workload
+# Identity Federation; no keys are stored anywhere.
 name: deploy
 
 on:
@@ -29,7 +29,7 @@ env:
 jobs:
   deploy:
     runs-on: ecc-gke-small
-    timeout-minutes: 90
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -41,21 +41,12 @@ jobs:
 
       - uses: google-github-actions/setup-gcloud@v2
 
-      - name: Build images
+      - name: Pack and upload the source
         run: |
           set -euo pipefail
           sha="${{ github.sha }}"
-          docker build -t "ecc-challenges-web:$sha" -f Dockerfile.web .
-          docker build -t "ecc-challenges-audit:$sha" -f Dockerfile.audit .
-
-      - name: Upload image archives
-        run: |
-          set -euo pipefail
-          sha="${{ github.sha }}"
-          docker save "ecc-challenges-web:$sha" | gzip > web.tar.gz
-          docker save "ecc-challenges-audit:$sha" | gzip > audit.tar.gz
-          gsutil -q cp web.tar.gz "gs://ecc-site-deploy/$sha/web.tar.gz"
-          gsutil -q cp audit.tar.gz "gs://ecc-site-deploy/$sha/audit.tar.gz"
+          tar --exclude=.git -czf src.tar.gz .
+          gsutil -q cp src.tar.gz "gs://ecc-site-deploy/$sha/src.tar.gz"
 
       - name: Apply on the site host
         run: |
