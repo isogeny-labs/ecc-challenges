@@ -313,8 +313,12 @@ def test_a_run_pinned_to_a_superseded_descriptor_keeps_its_namespace(campaign):
 
         rebuilt = pinned_namespace(campaign, manifest)
         assert rebuilt.id == manifest["namespace_id"]
-        # Exactly the gateway's check, which decides 503 or not.
+        # Exactly the gateway's check, which decides 503 or not. It reads the
+        # cached `_public_canonical`, not public(), so compare what it compares:
+        # #115 left that cache holding the current manifest (service.py _run,
+        # pipeline.py), and public() alone does not notice.
         assert canonical(rebuilt.public()) == canonical(manifest)
+        assert rebuilt._public_canonical == canonical(manifest)
         # The worker's: a saved state directory names its namespace by id.
         assert namespace_for_id(campaign, pinned.id).id == pinned.id
 
@@ -325,6 +329,32 @@ def test_a_run_pinned_to_a_superseded_descriptor_keeps_its_namespace(campaign):
         pinned.check_trail(record, RUN)
         with pytest.raises(ValueError):
             current.check_trail(record, RUN)
+
+
+@pytest.mark.parametrize("campaign", CURVES)
+def test_a_superseded_namespace_keeps_nothing_cached_from_the_current_one(campaign):
+    """Whatever is cached from the id has to be rebound when the id is.
+
+    #115 hoisted two such caches into __init__ for speed -- the trail-start
+    prefix and the canonical manifest -- while _supersede went on setting the
+    id alone. A superseded namespace then derived the *current* namespace's
+    trail starts, so points a pinned run had uploaded no longer matched the
+    starts they were checked against, and it answered the gateway's manifest
+    comparison with the current manifest, which is a 503 on every request that
+    run makes. The first half showed up as a failing negative control in the
+    test above; the second half had no test at all.
+    """
+    current = namespace(campaign)
+    older = superseded_namespaces(campaign)
+    assert older, "no superseded revision: this test would prove nothing"
+    for pinned in older:
+        assert pinned.id != current.id, "a revision that changed no id"
+        # Trail starts come from this namespace's own id, not the current one.
+        assert pinned._start_prefix == b"ecc-start-v2:" + bytes.fromhex(pinned.id)
+        assert pinned._start_prefix != current._start_prefix
+        # What service.py and pipeline.py actually compare a stored manifest to.
+        assert pinned._public_canonical == canonical(pinned.public())
+        assert pinned._public_canonical != current._public_canonical
 
 
 def test_v2_namespace_ids_are_unchanged():

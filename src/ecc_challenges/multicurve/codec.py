@@ -240,9 +240,7 @@ class Namespace:
                       "field_bytes": self.field_bytes, "scalar_bytes": self.scalar_bytes,
                       "record_bytes": self.record_bytes},
         }
-        self.id = hashlib.sha256(canonical(self.binding)).hexdigest()
-        self._id_bytes = bytes.fromhex(self.id)
-        self._start_prefix = b"ecc-start-v2:" + self._id_bytes
+        self._bind_identity()
         self._coord_limit = (
             self.instance.modulus if self.instance.field_kind == "prime" else 1 << self.instance.bits
         )
@@ -250,6 +248,21 @@ class Namespace:
             (self.instance.modulus - 1) // 2 if self.instance.field_kind == "prime" else 0
         )
         self._dp_mask = (1 << self.dp_bits) - 1
+
+    def _bind_identity(self) -> None:
+        """Set the id and every value cached from it.
+
+        `_start_prefix` and `_public_canonical` are caches of the id and the
+        binding, so whatever changes one has to come through here. Setting the
+        id alone leaves a superseded namespace deriving the *current*
+        namespace's trail starts -- so the points a pinned run uploaded no
+        longer match the starts they were checked against -- and answering the
+        gateway's manifest comparison with the current manifest, which is a 503
+        for every request that run makes for the rest of its life.
+        """
+        self.id = hashlib.sha256(canonical(self.binding)).hexdigest()
+        self._id_bytes = bytes.fromhex(self.id)
+        self._start_prefix = b"ecc-start-v2:" + self._id_bytes
         self._public_canonical = canonical(self.public())
 
     def _supersede(self, fields: dict) -> None:
@@ -258,7 +271,7 @@ class Namespace:
         the same dict as `walk`, and the id a run registered under is the one
         its trail starts come from."""
         self.walk.update(fields)
-        self.id = hashlib.sha256(canonical(self.binding)).hexdigest()
+        self._bind_identity()
 
     def public(self) -> dict:
         return {**self.binding, "namespace_id": self.id, "instance": self.instance.public(),
