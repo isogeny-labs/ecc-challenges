@@ -28,7 +28,7 @@ tar -xzf "$WORK/src.tar.gz" -C "$WORK/src"
 find "$WORK/src" -name "._*" -delete
 
 # Throttled: the site stays responsive while the audit image's self-tests run.
-BUILD="sudo docker build --cpus=2 --memory=6g"
+BUILD="sudo docker build --cpu-shares=2048 --memory=6g"
 $BUILD -t "ecc-challenges-web:$SHA"    -f "$WORK/src/Dockerfile.web"   "$WORK/src"
 $BUILD -t "ecc-challenges-audit:$SHA"  -f "$WORK/src/Dockerfile.audit" "$WORK/src"
 
