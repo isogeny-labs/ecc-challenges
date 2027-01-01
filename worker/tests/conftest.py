@@ -17,8 +17,15 @@ import sys
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "worker"))
-sys.path.append(str(ROOT / "src"))
+# Both ahead of site-packages: these tests must exercise the tree they live in.
+# `src` was appended, so an `ecc_challenges` installed in the interpreter won
+# instead -- on wrx90-10 (2026-12-31) a copy an earlier job had left in the
+# runner's Python tool cache shadowed the repository, and the suite failed to
+# collect with `cannot import name 'namespace_for_id'` against a module nobody
+# had edited. A developer with `pip install -e .` never sees it, because there
+# the installed copy is the repository.
+for _path in (ROOT / "src", ROOT / "worker"):
+    sys.path.insert(0, str(_path))
 
 
 @pytest.fixture(scope="session")

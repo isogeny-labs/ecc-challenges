@@ -313,7 +313,11 @@ def test_a_run_pinned_to_a_superseded_descriptor_keeps_its_namespace(campaign):
 
         rebuilt = pinned_namespace(campaign, manifest)
         assert rebuilt.id == manifest["namespace_id"]
-        # Exactly the gateway's check, which decides 503 or not.
+        # Exactly the gateway's check, which decides 503 or not. It reads the
+        # manifest bytes cached at construction, so compare that field, not a
+        # freshly rendered public(): they are the same only if every value
+        # derived from the id was derived from the right one.
+        assert rebuilt._public_canonical == canonical(manifest)
         assert canonical(rebuilt.public()) == canonical(manifest)
         # The worker's: a saved state directory names its namespace by id.
         assert namespace_for_id(campaign, pinned.id).id == pinned.id
