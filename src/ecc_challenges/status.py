@@ -97,6 +97,18 @@ class StatusReader:
                 FROM ecc_public.batches
             """).fetchone()
             historical = _historical_totals(conn)
+            # Direct ingest (the retired v1 relay's successor) writes points
+            # straight into distinguished_points and one ledger row per batch;
+            # ecc_public.batches sees none of it, so without this the rate
+            # reads zero while points pour in.
+            try:
+                direct_recent = int(conn.execute("""
+                    SELECT coalesce(sum(records),0) AS recent
+                    FROM ecc_public.historical_import_parts
+                    WHERE loaded_at >= now() - make_interval(hours => %s)
+                """, (RATE_WINDOW_HOURS,)).fetchone()["recent"])
+            except Exception:  # noqa: BLE001 - databases predating migration 006 have no ledger
+                direct_recent = 0
             generic = {}
             work = {}
             checks = {}
@@ -177,6 +189,12 @@ class StatusReader:
             historical_points = int(historical["points"]) if legacy and historical else 0
             sigma = []
             if legacy:
+                if direct_recent:
+                    # Rate-only walk (zero points): direct-ingest points are
+                    # already counted in the imported archive total, so only
+                    # their pace belongs here.
+                    walks.append(Walk(DP_WEIGHT, 0, direct_recent, SIGMA_DP_LOG2,
+                                      sigma_expected_log2(order), "sigma"))
                 for group in sigma_work:
                     weight = int(group["dp_weight"])
                     sigma.append(Walk(weight, int(group["bytes"]) // RECORD_BYTES,
