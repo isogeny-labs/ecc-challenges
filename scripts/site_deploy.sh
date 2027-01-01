@@ -42,7 +42,8 @@ sudo docker compose up -d web audit index reconcile
 sudo docker compose up -d init || true   # migrations; idempotent
 
 for attempt in $(seq 1 60); do
-  code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 http://localhost/health || true)
+  code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 \
+    --resolve ecc-challenges.com:443:127.0.0.1 https://ecc-challenges.com/health || true)
   if [ "$code" = "200" ]; then
     echo "[$(date -Is)] deploy $SHA healthy"
     rm -rf "$WORK"   # the bucket's 7-day lifecycle rule clears the source archive
