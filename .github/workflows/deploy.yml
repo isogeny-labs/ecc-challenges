@@ -1,0 +1,60 @@
+# Deploy the public site to the single-host GCP deployment on every merge to
+# main. Packs the commit, ships it through a GCS bucket the VM reads with its
+# existing storage scope, and lets scripts/site_deploy.sh build and roll the
+# images on the VM, throttled so the site stays responsive. Auth is Workload
+# Identity Federation; no keys are stored anywhere.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One rollout at a time; a newer merge waits for the in-flight one.
+concurrency:
+  group: site-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  GCP_PROJECT: ecc-challenges
+  WIF_PROVIDER: projects/499082176382/locations/global/workloadIdentityPools/github/providers/github-oidc
+  DEPLOY_SA: gha-deploy@ecc-challenges.iam.gserviceaccount.com
+  VM: ecc-challenges-web-v2
+  ZONE: us-west1-a
+
+jobs:
+  deploy:
+    runs-on: ecc-gke-small
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Pack and upload the source
+        run: |
+          set -euo pipefail
+          sha="${{ github.sha }}"
+          tar --exclude=.git -czf "$RUNNER_TEMP/src.tar.gz" .
+          gsutil -q cp "$RUNNER_TEMP/src.tar.gz" "gs://ecc-site-deploy/$sha/src.tar.gz"
+
+      - name: Apply on the site host
+        run: |
+          set -euo pipefail
+          gcloud compute scp scripts/site_deploy.sh "eccadmin@${{ env.VM }}:/tmp/site_deploy.sh" \
+            --zone "${{ env.ZONE }}" --project "${{ env.GCP_PROJECT }}" \
+            --tunnel-through-iap --quiet
+          gcloud compute ssh "eccadmin@${{ env.VM }}" \
+            --zone "${{ env.ZONE }}" --project "${{ env.GCP_PROJECT }}" \
+            --tunnel-through-iap --quiet \
+            --command "bash /tmp/site_deploy.sh ${{ github.sha }}"

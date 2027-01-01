@@ -1,0 +1,895 @@
+//! Generate fresh small-bit-size ECDLP challenge instances (std-only, zero deps).
+//!
+//! Rust port of `scripts/generate_small_challenges.py`: creates new challenge
+//! curves in the three Certicom families (Koblitz binary, random binary,
+//! random prime) at bit sizes below the published ECC-Challenges list and
+//! prints records in the same JSON format as
+//! `src/ecc_challenges/multicurve/instances.json`.
+//!
+//! Construction: pick a random field and curve, find random points, recover
+//! the group order from BSGS point orders inside the Hasse interval (Koblitz
+//! orders via the fast Lucas trace recursion), factor with Pollard rho, and
+//! keep the largest prime factor `n` above `--min-n-bits`. The challenge point
+//! is `Q = k*G` for a planted secret `k` written to a separate secrets file.
+//!
+//! Usage:
+//!   cargo run --release --bin challenge_gen -- \
+//!       --kind koblitz --bits 41 --count 1 --seed 1 \
+//!       --out challenges.json --secrets secrets.json
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::io::Read;
+
+use ecc_accel::{AffinePt, CurveCtx, FpCtx, Gf2mCtx, U512};
+
+// ============================================================================
+// U512 helpers
+// ============================================================================
+
+const MAX512: U512 = U512([u64::MAX; 8]);
+
+fn u(v: u64) -> U512 {
+    U512([v, 0, 0, 0, 0, 0, 0, 0])
+}
+
+fn power_of_two(bit: usize) -> U512 {
+    let mut out = U512::ZERO;
+    out.0[bit >> 6] = 1u64 << (bit & 63);
+    out
+}
+
+fn is_even(a: &U512) -> bool {
+    a.0[0] & 1 == 0
+}
+
+fn shr1(a: &U512) -> U512 {
+    let mut out = *a;
+    out.shr_small(1);
+    out
+}
+
+fn shl(a: &U512, bits: usize) -> U512 {
+    let mut out = U512::ZERO;
+    let w = bits >> 6;
+    let b = bits & 63;
+    for i in 0..8 {
+        if i + w < 8 {
+            out.0[i + w] |= a.0[i] << b;
+            if b != 0 && i + w + 1 < 8 {
+                out.0[i + w + 1] |= a.0[i] >> (64 - b);
+            }
+        }
+    }
+    out
+}
+
+/// Long division: (quotient, remainder).
+fn div_rem(a: &U512, b: &U512) -> (U512, U512) {
+    assert!(!b.is_zero(), "division by zero");
+    let mut q = U512::ZERO;
+    let mut r = U512::ZERO;
+    for i in (0..a.bit_len()).rev() {
+        r = shl(&r, 1);
+        if a.bit(i) {
+            r.0[0] |= 1;
+        }
+        if r >= *b {
+            r = r.sub_raw(b).0;
+            q.0[i >> 6] |= 1u64 << (i & 63);
+        }
+    }
+    (q, r)
+}
+
+fn div_rem_small(a: &U512, d: u64) -> (U512, u64) {
+    let mut rem = 0u128;
+    let mut out = [0u64; 8];
+    for i in (0..8).rev() {
+        let cur = (rem << 64) | a.0[i] as u128;
+        out[i] = (cur / d as u128) as u64;
+        rem = cur % d as u128;
+    }
+    (U512(out), rem as u64)
+}
+
+fn mul_small(a: &U512, s: u64) -> U512 {
+    let mut out = U512::ZERO;
+    let mut carry = 0u128;
+    for i in 0..8 {
+        let v = a.0[i] as u128 * s as u128 + carry;
+        out.0[i] = v as u64;
+        carry = v >> 64;
+    }
+    out
+}
+
+/// Modular multiplication by shift-and-add (factoring only; not constant-time).
+fn mul_mod(a: &U512, b: &U512, m: &U512) -> U512 {
+    let mut acc = U512::ZERO;
+    let mut cur = a.rem_general(m);
+    for i in 0..b.bit_len() {
+        if b.bit(i) {
+            acc = acc.add_mod(&cur, m);
+        }
+        cur = cur.add_mod(&cur, m);
+    }
+    acc
+}
+
+fn pow_mod(mut base: U512, exp: &U512, m: &U512) -> U512 {
+    base = base.rem_general(m);
+    let mut acc = U512::ONE;
+    for i in (0..exp.bit_len()).rev() {
+        acc = mul_mod(&acc, &acc, m);
+        if exp.bit(i) {
+            acc = mul_mod(&acc, &base, m);
+        }
+    }
+    acc
+}
+
+fn isqrt(n: &U512) -> U512 {
+    if n.is_zero() {
+        return U512::ZERO;
+    }
+    let mut x = power_of_two(n.bit_len().div_ceil(2));
+    loop {
+        let (q, _) = div_rem(n, &x);
+        let y = shr1(&x.add_mod(&q, &MAX512));
+        if y >= x {
+            return x;
+        }
+        x = y;
+    }
+}
+
+fn to_hex(a: &U512) -> String {
+    let mut bytes = [0u8; 64];
+    a.to_be_bytes(64, &mut bytes);
+    let first = bytes.iter().position(|&b| b != 0).unwrap_or(63);
+    let mut s = String::from("0x");
+    for (i, b) in bytes[first..].iter().enumerate() {
+        if i == 0 {
+            write!(s, "{:x}", b).unwrap();
+        } else {
+            write!(s, "{:02x}", b).unwrap();
+        }
+    }
+    s
+}
+
+// ============================================================================
+// RNG: /dev/urandom-seeded splitmix64 stream (std-only)
+// ============================================================================
+
+struct Rng(u64);
+
+impl Rng {
+    fn new(seed: u64) -> Self {
+        let mut key = seed ^ 0x9e3779b97f4a7c15;
+        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+            let mut buf = [0u8; 8];
+            if f.read_exact(&mut buf).is_ok() {
+                key ^= u64::from_le_bytes(buf);
+            }
+        }
+        Self(key)
+    }
+    /// Deterministic stream (for challenge ids only).
+    fn deterministic(seed: u64) -> Self {
+        Self(seed.wrapping_mul(0x9e3779b97f4a7c15).wrapping_add(0x632be59bd9b4e019))
+    }
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+        z ^ (z >> 31)
+    }
+    /// Uniform in [0, limit) via rejection.
+    fn below(&mut self, limit: &U512) -> U512 {
+        let bits = limit.bit_len();
+        loop {
+            let mut out = U512::ZERO;
+            for limb in out.0.iter_mut() {
+                *limb = self.next();
+            }
+            for i in 0..8 {
+                if i * 64 >= bits {
+                    out.0[i] = 0;
+                } else if (i + 1) * 64 > bits {
+                    out.0[i] &= (1u64 << (bits - i * 64)) - 1;
+                }
+            }
+            if out < *limit {
+                return out;
+            }
+        }
+    }
+    /// Random odd value with exactly `bits` bits (candidate prime).
+    fn odd_with_bits(&mut self, bits: usize) -> U512 {
+        let mut out = self.below(&power_of_two(bits));
+        out = out.xor(&power_of_two(bits - 1));
+        out.0[0] |= 1;
+        out
+    }
+}
+
+// ============================================================================
+// primality (Miller-Rabin; deterministic bases below 2^64, 24 random beyond)
+// ============================================================================
+
+fn is_probable_prime(n: &U512, rng: &mut Rng) -> bool {
+    if *n < u(2) {
+        return false;
+    }
+    for p in [2u64, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37] {
+        let (_, r) = div_rem_small(n, p);
+        if r == 0 {
+            return *n == u(p);
+        }
+    }
+    let mut d = n.sub_raw(&U512::ONE).0;
+    let mut twos = 0usize;
+    while is_even(&d) {
+        d = shr1(&d);
+        twos += 1;
+    }
+    let nm1 = n.sub_raw(&U512::ONE).0;
+    let bases: Vec<U512> = if n.bit_len() <= 64 {
+        [2u64, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37].iter().map(|&b| u(b)).collect()
+    } else {
+        (0..24).map(|_| rng.below(&n.sub_raw(&u(3)).0).add_mod(&u(2), n)).collect()
+    };
+    'base: for base in bases {
+        if base.is_zero() {
+            continue;
+        }
+        let mut x = pow_mod(base, &d, n);
+        if x == U512::ONE || x == nm1 {
+            continue;
+        }
+        for _ in 1..twos {
+            x = mul_mod(&x, &x, n);
+            if x == nm1 {
+                continue 'base;
+            }
+        }
+        return false;
+    }
+    true
+}
+
+// ============================================================================
+// GF(2) polynomial helpers (Rabin irreducibility test)
+// ============================================================================
+
+fn poly_deg(a: &U512) -> i64 {
+    a.bit_len() as i64 - 1
+}
+
+fn poly_rem(mut a: U512, m: &U512) -> U512 {
+    let dm = poly_deg(m);
+    loop {
+        let da = poly_deg(&a);
+        if da < dm {
+            return a;
+        }
+        a = a.xor(&shl(m, (da - dm) as usize));
+    }
+}
+
+fn poly_gcd(mut a: U512, mut b: U512) -> U512 {
+    while !b.is_zero() {
+        let r = poly_rem(a, &b);
+        a = b;
+        b = r;
+    }
+    a
+}
+
+fn poly_is_irreducible(f: &U512, m: usize, gf: &Gf2mCtx) -> bool {
+    if m == 1 {
+        return true;
+    }
+    let mut mm = m as u64;
+    let mut divs = Vec::new();
+    let mut d = 2u64;
+    while d * d <= mm {
+        if mm % d == 0 {
+            divs.push(d);
+            while mm % d == 0 {
+                mm /= d;
+            }
+        }
+        d += 1;
+    }
+    if mm > 1 {
+        divs.push(mm);
+    }
+    let x = u(2);
+    let mut xp = x;
+    for i in 1..=m {
+        xp = gf.sqr(&xp);
+        if divs.iter().any(|&dv| i == m / dv as usize) && poly_gcd(xp.xor(&x), *f) != U512::ONE {
+            return false;
+        }
+    }
+    xp == x
+}
+
+fn random_irreducible(bits: usize, rng: &mut Rng) -> U512 {
+    loop {
+        let mut f = rng.below(&power_of_two(bits));
+        f = f.xor(&power_of_two(bits)); // degree exactly `bits`
+        f.0[0] |= 1;
+        if let Some(gf) = Gf2mCtx::new(bits, f) {
+            if poly_is_irreducible(&f, bits, &gf) {
+                return f;
+            }
+        }
+    }
+}
+
+// ============================================================================
+// factoring (Pollard rho with shift-and-add mulmod; fine at small sizes)
+// ============================================================================
+
+fn gcd(a: &U512, b: &U512) -> U512 {
+    let (mut a, mut b) = (*a, *b);
+    while !b.is_zero() {
+        let r = a.rem_general(&b);
+        a = b;
+        b = r;
+    }
+    a
+}
+
+fn pollard_rho(n: &U512, rng: &mut Rng) -> U512 {
+    if is_even(n) {
+        return u(2);
+    }
+    loop {
+        let mut x = rng.below(&n.sub_raw(&u(3)).0).add_mod(&u(2), n);
+        let mut y = x;
+        let c = rng.below(&n.sub_raw(&U512::ONE).0).add_mod(&U512::ONE, n);
+        let mut d = U512::ONE;
+        for _ in 0..(1u32 << 22) {
+            x = mul_mod(&x, &x, n).add_mod(&c, n);
+            y = mul_mod(&y, &y, n).add_mod(&c, n);
+            y = mul_mod(&y, &y, n).add_mod(&c, n);
+            let diff = if x >= y { x.sub_raw(&y).0 } else { y.sub_raw(&x).0 };
+            d = gcd(&diff, n);
+            if d != U512::ONE {
+                break;
+            }
+        }
+        if d != U512::ONE && d != *n {
+            return d;
+        }
+    }
+}
+
+/// Full factorization (probable-prime leaves), unsorted, with multiplicity.
+fn factor(n: &U512, rng: &mut Rng) -> Vec<U512> {
+    let mut out = Vec::new();
+    let mut stack = vec![*n];
+    while let Some(m) = stack.pop() {
+        if m == U512::ONE {
+            continue;
+        }
+        if is_probable_prime(&m, rng) {
+            out.push(m);
+        } else {
+            let d = pollard_rho(&m, rng);
+            let (q, _) = div_rem(&m, &d);
+            stack.push(d);
+            stack.push(q);
+        }
+    }
+    out
+}
+
+// ============================================================================
+// Koblitz group order via the Lucas trace recursion (m <= 120 fits i128)
+// ============================================================================
+
+fn koblitz_group_order(a: u64, m: usize) -> Option<U512> {
+    if m > 120 {
+        return None;
+    }
+    let t1: i128 = if a == 1 { 1 } else { -1 };
+    let (mut t0, mut t) = (2i128, t1);
+    for _ in 0..(m - 1) {
+        let next = t1 * t - 2 * t0;
+        t0 = t;
+        t = next;
+    }
+    let order = (1i128 << m) + 1 - t;
+    if order <= 0 {
+        return None;
+    }
+    let mut out = U512::ZERO;
+    out.0[0] = order as u64;
+    out.0[1] = (order >> 64) as u64;
+    Some(out)
+}
+
+// ============================================================================
+// point finding
+// ============================================================================
+
+fn tonelli(r: &U512, p: &U512) -> Option<U512> {
+    if r.is_zero() {
+        return Some(U512::ZERO);
+    }
+    if div_rem_small(p, 4).1 == 3 {
+        let e = div_rem(&p.add_mod(&U512::ONE, p), &u(4)).0;
+        return Some(pow_mod(*r, &e, p));
+    }
+    let mut q = p.sub_raw(&U512::ONE).0;
+    let mut s = 0usize;
+    while is_even(&q) {
+        q = shr1(&q);
+        s += 1;
+    }
+    let pm1h = shr1(&p.sub_raw(&U512::ONE).0);
+    let mut z = u(2);
+    while pow_mod(z, &pm1h, p) != p.sub_raw(&U512::ONE).0 {
+        z = z.add_mod(&U512::ONE, p);
+    }
+    let mut m = s;
+    let mut c = pow_mod(z, &q, p);
+    let mut t = pow_mod(*r, &q, p);
+    let mut rr = pow_mod(*r, &div_rem(&q.add_mod(&U512::ONE, p), &u(2)).0, p);
+    while t != U512::ONE {
+        let mut i = 1usize;
+        let mut tmp = mul_mod(&t, &t, p);
+        while tmp != U512::ONE {
+            tmp = mul_mod(&tmp, &tmp, p);
+            i += 1;
+            if i >= m {
+                return None;
+            }
+        }
+        let b = pow_mod(c, &power_of_two(m - i - 1), p);
+        m = i;
+        c = mul_mod(&b, &b, p);
+        t = mul_mod(&t, &c, p);
+        rr = mul_mod(&rr, &b, p);
+    }
+    Some(rr)
+}
+
+fn random_point_prime(p: &U512, a: &U512, b: &U512, rng: &mut Rng) -> Option<AffinePt> {
+    FpCtx::new(*p)?; // sanity: p is prime and in range
+    let pm1h = shr1(&p.sub_raw(&U512::ONE).0);
+    for _ in 0..4096 {
+        let x = rng.below(p);
+        let rhs = mul_mod(&mul_mod(&x, &x, p), &x, p)
+            .add_mod(&mul_mod(a, &x, p), p)
+            .add_mod(b, p);
+        if pow_mod(rhs, &pm1h, p) != U512::ONE {
+            continue;
+        }
+        let mut y = tonelli(&rhs, p)?;
+        if rng.next() & 1 == 1 {
+            y = y.neg_mod(p);
+        }
+        return Some(AffinePt { x, y });
+    }
+    None
+}
+
+fn half_trace(beta: &U512, m: usize, gf: &Gf2mCtx) -> U512 {
+    let mut t = *beta;
+    let mut b = *beta;
+    for _ in 0..(m - 1) / 2 {
+        b = gf.sqr(&gf.sqr(&b));
+        t = t.xor(&b);
+    }
+    t
+}
+
+fn random_point_binary(bits: usize, a: &U512, b: &U512, gf: &Gf2mCtx, rng: &mut Rng) -> Option<AffinePt> {
+    let lim = power_of_two(bits);
+    for _ in 0..4096 {
+        let x = rng.below(&lim);
+        if x.is_zero() {
+            continue;
+        }
+        let xx = gf.mul(&x, &x);
+        let c = gf.mul(&xx, &x).xor(&gf.mul(a, &xx)).xor(b);
+        let xinv = gf.inv(&x)?;
+        let beta = gf.mul(&c, &gf.mul(&xinv, &xinv));
+        let t = half_trace(&beta, bits, gf);
+        if gf.sqr(&t).xor(&t) != beta {
+            continue;
+        }
+        let mut y = gf.mul(&t, &x);
+        if rng.next() & 1 == 1 {
+            y = y.xor(&x);
+        }
+        return Some(AffinePt { x, y });
+    }
+    None
+}
+
+// ============================================================================
+// point order via BSGS over the Hasse interval
+// ============================================================================
+
+fn probe_ctx(is_binary: bool, bits: usize, modulus: U512, a: U512, b: U512, p: &AffinePt) -> Option<CurveCtx> {
+    CurveCtx::new(is_binary, bits, modulus, a, b, u(2), *p, *p)
+}
+
+fn point_order(ctx: &CurveCtx, point: &AffinePt, q: &U512, rng: &mut Rng) -> Option<U512> {
+    let s = isqrt(q).add_mod(&U512::ONE, &MAX512); // isqrt(q) + 1
+    let two_s = s.add_mod(&s, &MAX512);
+    let qp1 = q.add_mod(&U512::ONE, &MAX512);
+    let lo = if qp1 >= two_s { qp1.sub_raw(&two_s).0 } else { U512::ZERO };
+    let hi = qp1.add_mod(&two_s, &MAX512);
+    let width = hi.sub_raw(&lo).0;
+    let m = isqrt(&width).add_mod(&U512::ONE, &MAX512);
+    let m64 = m.low_window(0, 64);
+
+    // baby steps j*P; the point at infinity is keyed by (0, 0)
+    let mut baby: HashMap<(U512, U512), u64> = HashMap::new();
+    let mut acc: Option<AffinePt> = None;
+    for j in 0..=m64 {
+        let key = match acc {
+            None => (U512::ZERO, U512::ZERO),
+            Some(pt) => (pt.x, pt.y),
+        };
+        baby.entry(key).or_insert(j);
+        acc = ctx.add_affine_raw(acc, Some(*point));
+    }
+    // giant steps (lo + i*m)*P
+    let giant = ctx.mul_raw(m, Some(*point));
+    let mut cur = ctx.mul_raw(lo, Some(*point));
+    for i in 0..=(m64 + 1) {
+        let key = match cur {
+            None => (U512::ZERO, U512::ZERO),
+            Some(pt) => (pt.x, pt.y),
+        };
+        if let Some(&j) = baby.get(&key) {
+            let im = mul_small(&m, i);
+            let ksum = lo.add_mod(&im, &MAX512);
+            if ksum >= u(j) {
+                let mut k = ksum.sub_raw(&u(j)).0;
+                if !k.is_zero() && ctx.mul_raw(k, Some(*point)).is_none() {
+                    // reduce to the exact order
+                    for pfac in factor(&k, rng) {
+                        loop {
+                            let (kk, r) = div_rem(&k, &pfac);
+                            if !r.is_zero() || ctx.mul_raw(kk, Some(*point)).is_some() {
+                                break;
+                            }
+                            k = kk;
+                        }
+                    }
+                    return Some(k);
+                }
+            }
+        }
+        cur = ctx.add_affine_raw(cur, giant);
+    }
+    None
+}
+
+// ============================================================================
+// instance generation
+// ============================================================================
+
+struct Instance {
+    id: String,
+    field_kind: &'static str,
+    bits: usize,
+    modulus: U512,
+    a: U512,
+    b: U512,
+    n: U512,
+    h: U512,
+    g: AffinePt,
+    q: AffinePt,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish(
+    kind: &str,
+    bits: usize,
+    modulus: U512,
+    a: U512,
+    b: U512,
+    q: U512,
+    n: U512,
+    order_e: U512,
+    seed: u64,
+    rng: &mut Rng,
+) -> (Instance, U512) {
+    let is_binary = kind != "prime";
+    let (h, _) = div_rem(&order_e, &n);
+    // find a point whose order is divisible by n
+    let (mord, g) = loop {
+        let pt = if is_binary {
+            let gf = Gf2mCtx::new(bits, modulus).unwrap();
+            random_point_binary(bits, &a, &b, &gf, rng)
+        } else {
+            random_point_prime(&modulus, &a, &b, rng)
+        };
+        let Some(pt) = pt else { continue };
+        let Some(ctx) = probe_ctx(is_binary, bits, modulus, a, b, &pt) else { continue };
+        let Some(mord) = point_order(&ctx, &pt, &q, rng) else { continue };
+        if !div_rem(&mord, &n).1.is_zero() {
+            continue;
+        }
+        let (cofactor, _) = div_rem(&mord, &n);
+        let Some(g) = ctx.mul_raw(cofactor, Some(pt)) else { continue };
+        // sanity: n*G must be the identity
+        if ctx.mul_raw(n, Some(g)).is_some() {
+            continue;
+        }
+        break (mord, g);
+    };
+    let _ = mord;
+    let ctx = probe_ctx(is_binary, bits, modulus, a, b, &g).unwrap();
+    // planted secret
+    let k = loop {
+        let k = rng.below(&n);
+        if k >= u(2) {
+            break k;
+        }
+    };
+    let q_pt = ctx.mul_raw(k, Some(g)).expect("k*G must be affine");
+    if ctx.mul_raw(n, Some(q_pt)).is_some() {
+        panic!("internal error: n*Q != identity");
+    }
+    let mut det = Rng::deterministic(seed ^ (bits as u64) ^ match kind {
+        "prime" => 0x11,
+        "binary" => 0x22,
+        _ => 0x33,
+    });
+    let id = format!("gen-{}{}-{:06x}", &kind[..2], bits, det.next() & 0xffffff);
+    (
+        Instance {
+            id,
+            field_kind: if is_binary { "binary" } else { "prime" },
+            bits,
+            modulus,
+            a,
+            b,
+            n,
+            h,
+            g,
+            q: q_pt,
+        },
+        k,
+    )
+}
+
+fn generate(kind: &str, bits: usize, seed: u64, min_n_bits: usize, rng: &mut Rng) -> (Instance, U512) {
+    if kind != "prime" && bits % 2 == 0 {
+        panic!("binary/Koblitz generation requires odd degree (half-trace)");
+    }
+    let min_n = power_of_two(min_n_bits - 1);
+    loop {
+        let (modulus, mut a, b) = match kind {
+            "prime" => loop {
+                let p = rng.odd_with_bits(bits);
+                if is_probable_prime(&p, rng) {
+                    let a = rng.below(&p);
+                    let b = rng.below(&p);
+                    let disc = mul_small(&pow_mod(a, &u(3), &p), 4)
+                        .add_mod(&mul_small(&mul_mod(&b, &b, &p), 27), &p);
+                    if !disc.is_zero() {
+                        break (p, a, b);
+                    }
+                }
+            },
+            "koblitz" => (random_irreducible(bits, rng), U512::ZERO, U512::ONE),
+            _ => {
+                let f = random_irreducible(bits, rng);
+                let lim = power_of_two(bits);
+                let mut b = rng.below(&lim);
+                if b.is_zero() {
+                    b = U512::ONE;
+                }
+                (f, rng.below(&lim), b)
+            }
+        };
+        let q = if kind == "prime" { modulus } else { power_of_two(bits) };
+        let is_binary = kind != "prime";
+
+        if kind == "koblitz" {
+            // #E depends only on (a, m), not on the irreducible polynomial:
+            // retrying a new modulus can never help, so fail fast.
+            let mut usable: Option<(U512, U512, u64)> = None;
+            let mut report = String::new();
+            for aa in [0u64, 1] {
+                let e = koblitz_group_order(aa, bits).expect("degree too large for i128 trace");
+                let facs = factor(&e, rng);
+                let n = facs.iter().max().copied().unwrap();
+                let _ = write!(report, "a={} #E={} max_prime_factor={}; ", aa, to_hex(&e), to_hex(&n));
+                if n >= min_n && is_probable_prime(&n, rng) && div_rem(&e, &n).1.is_zero() {
+                    usable = Some((e, n, aa));
+                    break;
+                }
+            }
+            let Some((e, n, aa)) = usable else {
+                eprintln!("koblitz-{}: no usable curve: {}", bits, report);
+                eprintln!("pick a degree with a near-prime Koblitz group order, or lower --min-n-bits");
+                std::process::exit(1);
+            };
+            a = u(aa);
+            return finish(kind, bits, modulus, a, b, q, n, e, seed, rng);
+        }
+
+        // recover #E from the lcm of a few point orders
+        let s = isqrt(&q).add_mod(&U512::ONE, &MAX512);
+        let two_s = s.add_mod(&s, &MAX512);
+        let qp1 = q.add_mod(&U512::ONE, &MAX512);
+        let lo = if qp1 >= two_s { qp1.sub_raw(&two_s).0 } else { U512::ZERO };
+        let hi = qp1.add_mod(&two_s, &MAX512);
+        let mut lcm = U512::ONE;
+        let mut found = U512::ZERO;
+        let mut probes: Vec<(U512, AffinePt)> = Vec::new();
+        for _ in 0..4 {
+            let pt = if is_binary {
+                let gf = Gf2mCtx::new(bits, modulus).unwrap();
+                random_point_binary(bits, &a, &b, &gf, rng)
+            } else {
+                random_point_prime(&modulus, &a, &b, rng)
+            };
+            let Some(pt) = pt else { break };
+            let Some(ctx) = probe_ctx(is_binary, bits, modulus, a, b, &pt) else { break };
+            let Some(mord) = point_order(&ctx, &pt, &q, rng) else { break };
+            // lcm = lcm * mord / gcd
+            let g = gcd(&lcm, &mord);
+            let (q1, _) = div_rem(&lcm, &g);
+            lcm = mul_u512(&q1, &mord);
+            probes.push((mord, pt));
+            // unique multiple of lcm in [lo, hi]?
+            let (mut t, r) = div_rem(&lo, &lcm);
+            if !r.is_zero() {
+                t = t.add_mod(&U512::ONE, &MAX512);
+            }
+            let v = mul_u512(&lcm, &t);
+            if v >= lo && v <= hi {
+                let v2 = mul_u512(&lcm, &t.add_mod(&U512::ONE, &MAX512));
+                if v2 > hi {
+                    found = v;
+                    break;
+                }
+            }
+        }
+        if found.is_zero() {
+            continue;
+        }
+        let facs = factor(&found, rng);
+        let n = facs.iter().max().copied().unwrap();
+        if n < min_n || !is_probable_prime(&n, rng) || !div_rem(&found, &n).1.is_zero() {
+            continue; // smooth group: new field, don't burn attempts here
+        }
+        let _ = probes;
+        return finish(kind, bits, modulus, a, b, q, n, found, seed, rng);
+    }
+}
+
+/// 512-bit multiply (schoolbook, wraps mod 2^512; operands here are < 2^256).
+fn mul_u512(a: &U512, b: &U512) -> U512 {
+    let mut out = [0u64; 8];
+    for i in 0..8 {
+        let mut carry = 0u128;
+        for j in 0..(8 - i) {
+            let v = out[i + j] as u128 + a.0[i] as u128 * b.0[j] as u128 + carry;
+            out[i + j] = v as u64;
+            carry = v >> 64;
+        }
+    }
+    U512(out)
+}
+
+// ============================================================================
+// JSON output (instances.json record format)
+// ============================================================================
+
+fn instance_json(inst: &Instance) -> String {
+    let equation = if inst.field_kind == "prime" {
+        "y^2=x^3+a*x+b"
+    } else {
+        "y^2+x*y=x^3+a*x^2+b"
+    };
+    format!(
+        concat!(
+            "{{\n",
+            "    \"G\": [\n      \"{}\",\n      \"{}\"\n    ],\n",
+            "    \"Q\": [\n      \"{}\",\n      \"{}\"\n    ],\n",
+            "    \"a\": \"{}\",\n    \"b\": \"{}\",\n",
+            "    \"bits\": {},\n",
+            "    \"coordinate_encoding\": \"affine-xy-be\",\n",
+            "    \"equation\": \"{}\",\n",
+            "    \"field_kind\": \"{}\",\n",
+            "    \"h\": {},\n",
+            "    \"id\": \"{}\",\n",
+            "    \"modulus\": \"{}\",\n",
+            "    \"n\": \"{}\"\n  }}"
+        ),
+        to_hex(&inst.g.x),
+        to_hex(&inst.g.y),
+        to_hex(&inst.q.x),
+        to_hex(&inst.q.y),
+        to_hex(&inst.a),
+        to_hex(&inst.b),
+        inst.bits,
+        equation,
+        inst.field_kind,
+        inst.h.low_window(0, 64),
+        inst.id,
+        to_hex(&inst.modulus),
+        to_hex(&inst.n),
+    )
+}
+
+fn main() {
+    let mut kind = String::new();
+    let mut bits = 0usize;
+    let mut count = 1usize;
+    let mut seed = 0u64;
+    let mut min_n_bits: Option<usize> = None;
+    let mut out: Option<String> = None;
+    let mut secrets: Option<String> = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--kind" => kind = args.next().expect("--kind value"),
+            "--bits" => bits = args.next().expect("--bits value").parse().expect("bits"),
+            "--count" => count = args.next().expect("--count value").parse().expect("count"),
+            "--seed" => seed = args.next().expect("--seed value").parse().expect("seed"),
+            "--min-n-bits" => {
+                min_n_bits = Some(args.next().expect("--min-n-bits value").parse().expect("min-n-bits"))
+            }
+            "--out" => out = Some(args.next().expect("--out value")),
+            "--secrets" => secrets = Some(args.next().expect("--secrets value")),
+            _ => {
+                eprintln!("unknown argument: {arg}");
+                std::process::exit(2);
+            }
+        }
+    }
+    if !matches!(kind.as_str(), "koblitz" | "binary" | "prime") || bits < 3 {
+        eprintln!("usage: challenge_gen --kind koblitz|binary|prime --bits N [--count K] [--seed S]");
+        eprintln!("                     [--min-n-bits N] [--out FILE] [--secrets FILE]");
+        std::process::exit(2);
+    }
+    let min_n_bits = min_n_bits.unwrap_or(bits.saturating_sub(4).max(2));
+
+    let mut rng = Rng::new(seed);
+    let mut public = Vec::new();
+    let mut private = Vec::new();
+    for i in 0..count {
+        let (inst, k) = generate(&kind, bits, seed + i as u64, min_n_bits, &mut rng);
+        eprintln!(
+            "{}: kind={} bits={} n_bits={} h={}",
+            inst.id,
+            inst.field_kind,
+            inst.bits,
+            inst.n.bit_len(),
+            inst.h.low_window(0, 64)
+        );
+        public.push(instance_json(&inst));
+        private.push(format!(
+            "  {{\n    \"id\": \"{}\",\n    \"secret_k\": \"{}\"\n  }}",
+            inst.id,
+            to_hex(&k)
+        ));
+    }
+    let public_doc = format!("[\n{}\n]\n", public.join(",\n"));
+    match out {
+        Some(path) => std::fs::write(&path, &public_doc).expect("write --out"),
+        None => print!("{public_doc}"),
+    }
+    if let Some(path) = secrets {
+        std::fs::write(&path, format!("[\n{}\n]\n", private.join(",\n"))).expect("write --secrets");
+    }
+}
