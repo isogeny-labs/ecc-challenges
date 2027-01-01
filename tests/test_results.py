@@ -1,5 +1,6 @@
 """Public result pages must resolve every solved link without a live database."""
 
+from collections import Counter
 from contextlib import contextmanager
 import re
 
@@ -40,18 +41,31 @@ def test_published_result_is_public_and_complete_without_database(campaign):
         assert f"<code>{value}</code>" in response.text
 
 
+# The two catalogue pages carry the same rule -- only a solved challenge links
+# to a published result -- in their own markup. /status lists every challenge
+# in a table and links each solved one twice, from its name and from its status
+# tag; / lists them as the ladder's rungs, where a solved challenge is one rung
+# linking the result. The counts are per page for that reason, and each page's
+# name link has its own class.
+CATALOG_PAGES = {
+    "/": (1, r'class="rung is-solved[^"]*" href="/results/([^"]+)"'),
+    "/status": (2, r'class="name" href="/results/([^"]+)"'),
+}
+
+
 @pytest.mark.parametrize("offline", [False, True])
 def test_only_solved_challenges_link_to_results_on_both_catalog_pages(offline):
     assert set(PUBLISHED_RESULTS) == SOLVED
     app = application(db=UnavailableDB() if offline else None)
     with TestClient(app, base_url="https://ecc-challenges.com") as client:
-        for path in ("/", "/status"):
+        for path, (per_challenge, name_link) in CATALOG_PAGES.items():
             response = client.get(path)
             assert response.status_code == 200
             links = re.findall(r'href="/results/([^"]+)"', response.text)
-            assert len(links) == 2 * len(SOLVED)
             assert set(links) == SOLVED
-            names = re.findall(r'class="name" href="/results/([^"]+)"', response.text)
+            assert len(links) == per_challenge * len(SOLVED)
+            assert set(Counter(links).values()) == {per_challenge}
+            names = re.findall(name_link, response.text)
             assert len(names) == len(SOLVED)
             assert set(names) == SOLVED
             for campaign in names:
@@ -91,17 +105,36 @@ def test_solved_challenges_show_a_complete_search_instead_of_live_progress(monke
     session = TimestampSigner("s" * 48).sign(base64.b64encode(json.dumps(
         {"github_id": 1, "login": "test", "csrf": "test"}).encode())).decode()
     with TestClient(application(multicurve_enabled=True), base_url="https://ecc-challenges.com") as client:
-        for path in ("/", "/status"):
-            table = re.search(r'<table class="challenge-status[^"]*">(.*?)</table>', client.get(path).text, re.S).group(1)
-            rows = re.findall(r'<tr class="(solved|open|not-started)">(.*?)</tr>', table, re.S)
-            solved = [html for state, html in rows if state == "solved"]
-            assert len(solved) == len(SOLVED)
-            for html in solved:
-                assert '<span class="pct done">' in html and ">Done</span>" in html
-                assert 'class="bar mini done"' in html and 'style="width:100%"' in html
-                assert "operations</small>" not in html and "public uploads only" not in html
-            assert any("Solved 16 December 1997" in html and "by Robert J. Harley" in html for html in solved)
-            assert all('bar mini done' not in html for state, html in rows if state != "solved")
+        # /status: the table row of a solved challenge is complete, and no
+        # other row claims a finished bar.
+        table = re.search(r'<table class="challenge-status[^"]*">(.*?)</table>',
+                          client.get("/status").text, re.S).group(1)
+        rows = re.findall(r'<tr class="(solved|open|not-started)">(.*?)</tr>', table, re.S)
+        solved = [html for state, html in rows if state == "solved"]
+        assert len(solved) == len(SOLVED)
+        assert len(rows) == len(CHALLENGES)
+        for html in solved:
+            assert '<span class="pct done">' in html and ">Done</span>" in html
+            assert 'class="bar mini done"' in html and 'style="width:100%"' in html
+            assert "operations</small>" not in html and "public uploads only" not in html
+        assert any("Solved 16 December 1997" in html and "by Robert J. Harley" in html for html in solved)
+        assert all('bar mini done' not in html for state, html in rows if state != "solved")
+
+        # /: the same rule on the ladder, which has no table. Every challenge
+        # is a rung; a solved one is marked done and carries the year it fell,
+        # never a live figure from this gateway's test runs.
+        home = client.get("/").text
+        rungs = re.findall(r'<a class="rung ([^"]*)" href="(/[a-z]+)/([a-z0-9-]+)">(.*?)</a>',
+                           home, re.S)
+        assert len(rungs) == len(CHALLENGES)
+        done = {campaign: html for classes, section, campaign, html in rungs
+                if "is-solved" in classes and section == "/results"}
+        assert set(done) == SOLVED
+        assert {campaign for classes, _, campaign, _ in rungs if "is-solved" not in classes} == (
+            {challenge.id for challenge in CHALLENGES} - SOLVED)
+        assert all("tone-done" in classes for classes, _, campaign, _ in rungs
+                   if campaign in SOLVED)
+        assert '<span class="rung-state">1997</span>' in done["ecc2-79"]
         page = client.get("/challenges/ecc2-79").text
         assert "<dt>Progress</dt><dd><span class=\"progress-primary\">100%</span>" in page
         assert "Already solved" in page and 'href="/results/ecc2-79"' in page
