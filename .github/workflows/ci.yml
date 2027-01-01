@@ -149,7 +149,12 @@ jobs:
 
   check:
     name: check
-    if: ${{ (always()) && ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) }}
+    # Not always(): that runs the gate during a cancellation too, where the
+    # needs.*.result read below is "cancelled", the assertion fails and the
+    # superseded run reports a failed job. !cancelled() still runs the gate
+    # when a dependency fails or is skipped, so a genuine failure is still
+    # caught. Matches isogeny-labs/otto .github/workflows/ci.yml.
+    if: ${{ (!cancelled()) && ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) }}
     needs: [integration, frontend, static, images]
     runs-on: ${{ vars.RUNS_ON || 'wrx90' }}
     timeout-minutes: 5
