@@ -61,6 +61,13 @@ was made deliberately:
   change). It is installed editable so that `tests/test_rust_accel.py`
   exercises the native accelerator rather than skipping it.
 
+The gate runs on the pull request as well as on the push to `main`, so its
+verdict is visible before the merge rather than only after it. A pull request's
+run must not queue behind a rollout, so the workflow's concurrency group is
+`site-deploy-main` for pushes and per-ref otherwise; "one rollout at a time" is
+unchanged. A pull request from a fork does not run its code on this runner,
+the same guard `ci.yml` uses.
+
 **Branch protection is deliberately not used.** The repository's required
 contexts would have to name the gate, and the same setting is what would let a
 stuck `ci.yml` block merges; the `needs:` edge gets the release safety without

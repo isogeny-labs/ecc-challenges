@@ -14,11 +14,17 @@ name: deploy
 on:
   push:
     branches: [main]
+  # The gate below also runs on the pull request, so its verdict is visible
+  # before the merge that releases. The deploy job is ref-guarded and skips.
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
-# One rollout at a time; a newer merge waits for the in-flight one.
+# One rollout at a time; a newer merge waits for the in-flight one. A pull
+# request's gate run must not sit in that queue, or a release would wait on
+# it, so only pushes to main share the rollout group.
 concurrency:
-  group: site-deploy
+  group: site-deploy-${{ github.event_name == 'push' && 'main' || github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -40,6 +46,9 @@ jobs:
   # (images, browser QA, cfn-lint) stay in ci.yml.
   gate:
     name: gate (fast tests)
+    # A pull request from a fork must not run its own code on this runner;
+    # same guard as ci.yml.
+    if: ${{ ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ecc-gke-small
     timeout-minutes: 20
     steps:
