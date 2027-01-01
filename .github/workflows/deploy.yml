@@ -45,8 +45,8 @@ jobs:
         run: |
           set -euo pipefail
           sha="${{ github.sha }}"
-          tar --exclude=.git -czf src.tar.gz .
-          gsutil -q cp src.tar.gz "gs://ecc-site-deploy/$sha/src.tar.gz"
+          tar --exclude=.git -czf "$RUNNER_TEMP/src.tar.gz" .
+          gsutil -q cp "$RUNNER_TEMP/src.tar.gz" "gs://ecc-site-deploy/$sha/src.tar.gz"
 
       - name: Apply on the site host
         run: |
