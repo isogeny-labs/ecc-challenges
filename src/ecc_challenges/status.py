@@ -101,11 +101,14 @@ class StatusReader:
             # straight into distinguished_points and one ledger row per batch;
             # ecc_public.batches sees none of it, so without this the rate
             # reads zero while points pour in.
-            direct_recent = int(conn.execute("""
-                SELECT coalesce(sum(records),0) AS recent
-                FROM ecc_public.historical_import_parts
-                WHERE loaded_at >= now() - make_interval(hours => %s)
-            """, (RATE_WINDOW_HOURS,)).fetchone()["recent"])
+            try:
+                direct_recent = int(conn.execute("""
+                    SELECT coalesce(sum(records),0) AS recent
+                    FROM ecc_public.historical_import_parts
+                    WHERE loaded_at >= now() - make_interval(hours => %s)
+                """, (RATE_WINDOW_HOURS,)).fetchone()["recent"])
+            except Exception:  # noqa: BLE001 - databases predating migration 006 have no ledger
+                direct_recent = 0
             generic = {}
             work = {}
             checks = {}
