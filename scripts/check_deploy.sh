@@ -32,5 +32,8 @@ python3 -c 'import plistlib, sys; plistlib.load(open(sys.argv[1], "rb"))' \
   deploy/launchd/com.ecc-challenges.worker.plist
 
 echo "shell"
-shellcheck deploy/native/install.sh deploy/hpc/ecc-worker.sbatch scripts/check_deploy.sh
+# site_deploy.sh and check_site_pages.sh run the release and decide whether it
+# stays up, so they are checked here with the rest.
+shellcheck deploy/native/install.sh deploy/hpc/ecc-worker.sbatch scripts/check_deploy.sh \
+  scripts/site_deploy.sh scripts/check_site_pages.sh
 echo "deploy checks passed"
