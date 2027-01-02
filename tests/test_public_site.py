@@ -76,3 +76,16 @@ def test_a_page_names_one_canonical_url_without_the_query_string(client, path):
     assert page.status_code == 200
     canonical = f'<link rel="canonical" href="https://ecc-challenges.com{path}">'
     assert canonical in page.text, f"{path} does not name its canonical URL"
+
+
+def test_the_api_schema_is_not_published(client):
+    """`docs_url=None` and `redoc_url=None` do not withhold the schema.
+
+    FastAPI serves it separately at its default `openapi_url`, so disabling
+    only the two documentation UIs still publishes every mounted path and
+    path parameter to anyone, unauthenticated -- including the v2 multi-curve
+    routes, which are mounted whenever a canary key exists. Nothing consumes
+    the schema, so it stays off.
+    """
+    for path in ("/openapi.json", "/docs/oauth2-redirect", "/redoc"):
+        assert client.get(path).status_code != 200, f"{path} must not be served"

@@ -200,7 +200,13 @@ def create_app(settings: Settings | None = None, *, db=None, storage=None) -> Fa
         if db is None:
             await run_in_threadpool(database.close)
 
-    app = FastAPI(title="ECC Challenges", docs_url=None, redoc_url=None, lifespan=lifespan)
+    # docs_url/redoc_url alone do not withhold the API surface: FastAPI still
+    # serves the schema at its default openapi_url ("/openapi.json"), which
+    # publishes every mounted path and path parameter to anyone, unauthenticated
+    # -- the v2 multi-curve routes included, since they are mounted whenever a
+    # canary key exists. Nothing consumes the schema, so withhold it too.
+    app = FastAPI(title="ECC Challenges", docs_url=None, redoc_url=None,
+                  openapi_url=None, lifespan=lifespan)
     app.include_router(create_results_router(TEMPLATES))
     app.include_router(create_pages_router(TEMPLATES))
     app.include_router(create_account_router(service, leaderboard_reader,
