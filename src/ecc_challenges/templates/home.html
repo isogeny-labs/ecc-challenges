@@ -34,6 +34,23 @@
   .console-head .deck{color:var(--muted);max-width:56ch;font-size:1.05rem;margin:0 0 26px}
   .console-head .actions{display:flex;gap:12px;flex-wrap:wrap}
 
+  .console-head{display:grid;grid-template-columns:1.17fr 1fr;gap:6%;align-items:center}
+  .labs-story{border-left:1px solid var(--line);padding-left:28px}
+  .labs-story h2,.labs-next h2{font:600 1.42rem/1.22 var(--sans);letter-spacing:-.03em;margin:10px 0 14px}
+  .labs-story p,.labs-next p{font:.95rem/1.52 var(--sans);color:var(--muted);margin:11px 0}
+  .labs-story .labs-label,.labs-next .labs-label{font:.7rem/1.5 var(--mono);text-transform:uppercase;
+    color:var(--accent);letter-spacing:.1em;margin:0}
+  .labs-story a,.labs-next a{color:var(--accent);font:600 .95rem/1.5 var(--sans)}
+  .labs-next{display:grid;grid-template-columns:1fr auto;align-items:center;gap:32px;
+    margin-top:32px;padding:32px 0;border-top:1px solid var(--line)}
+  .labs-next p{max-width:70ch}
+  .labs-links{display:grid;gap:8px}
+  .labs-links a + a{font-weight:400;font-size:.9rem}
+  @media (max-width:900px){
+    .console-head,.labs-next{grid-template-columns:1fr;gap:24px}
+    .labs-story{padding-left:18px;max-width:66ch}
+  }
+
   /* 2. the instrument */
   .instrument{border:1px solid var(--line);background:var(--surface);border-radius:4px;
     margin:38px 0 0;padding:26px 28px 24px;position:relative}
@@ -172,15 +189,28 @@
 <div class="console">
 
   <section class="console-head">
-    <p class="eyebrow">Certicom ECC challenge · issued 1997 · {{ solved }} solved · <b>{{ unsolved }} open</b></p>
-    <h1>The last {{ unsolved }} Certicom keys.</h1>
-    <p class="deck">Ten of the twenty-four fell between 1997 and 2004. The rest are open because
-      nobody has spent the compute, not because anyone found a better attack. This is the public
-      attempt: install a worker and it joins the search already in progress.</p>
-    <div class="actions">
-      <a class="button" href="/install">Start contributing</a>
-      <a class="button ghost" href="#ladder">See the ladder</a>
+    <div>
+      <p class="eyebrow">Certicom ECC challenge · issued 1997 · {{ solved }} solved · <b>{{ unsolved }} open</b></p>
+      <h1>The last {{ unsolved }} Certicom keys.</h1>
+      <p class="deck">Ten of the twenty-four fell between 1997 and 2004. The rest are open because
+        nobody has spent the compute, not because anyone found a better attack. This is the public
+        attempt: install a worker and it joins the search already in progress.</p>
+      <div class="actions">
+        <a class="button" href="/install">Start contributing</a>
+        <a class="button ghost" href="#ladder">See the ladder</a>
+      </div>
     </div>
+    <aside class="labs-story" aria-labelledby="labs-story-title">
+      <p class="labs-label">Why Isogeny Labs runs ECC Challenges</p>
+      <h2 id="labs-story-title">What happens when your team needs to change its cryptography?</h2>
+      <p>ECC Challenges brings cryptographic research into the open. Our mission is to give every
+        organization the expertise and engineering capacity to act on it, even without an in-house cryptographer.</p>
+      <p>Post-quantum migration can take years. A vulnerability uncovered by AI may need a fix today.
+        Few teams have enough specialists for both.</p>
+      <p>Our AI agents test upgrades and fixes in parallel. You approve the rollout. The agents
+        deploy the changes and verify that your clients still connect.</p>
+      <a href="https://isogenylabs.io/proof/?utm_source=ecc-challenges&amp;utm_medium=referral&amp;utm_content=story" target="_blank" rel="noopener">See how we verify a rollout ↗</a>
+    </aside>
   </section>
 
   <section class="instrument" aria-labelledby="inst-title">
@@ -277,6 +307,19 @@
         implementation. Any candidate key is recomputed and tested against the published target
         before anything is announced.</p>
       <a class="go" href="/algorithms#checks">Read the verification design →</a>
+    </div>
+  </section>
+
+  <section class="labs-next" aria-labelledby="labs-next-title">
+    <div>
+      <p class="labs-label">Isogeny Labs · Agentic AI for cryptography</p>
+      <h2 id="labs-next-title">Would every client still connect after an upgrade?</h2>
+      <p>Start with one service. See how our agents test a change in isolation, deploy it with
+        your approval, and verify it in production.</p>
+    </div>
+    <div class="labs-links">
+      <a href="https://isogenylabs.io/?utm_source=ecc-challenges&amp;utm_medium=referral&amp;utm_content=closing" target="_blank" rel="noopener">Explore Isogeny Labs ↗</a>
+      <a href="https://isogenylabs.io/?utm_source=ecc-challenges&amp;utm_medium=referral&amp;utm_content=updates#subscribe" target="_blank" rel="noopener">Get research and product updates ↗</a>
     </div>
   </section>
 

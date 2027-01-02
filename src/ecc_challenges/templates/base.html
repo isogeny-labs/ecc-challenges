@@ -74,6 +74,12 @@
     .site-header .wrap{display:flex;align-items:center;justify-content:space-between;gap:20px;min-height:62px}
     .brand{display:inline-flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none;font:600 1.14rem var(--sans);white-space:nowrap;letter-spacing:-.035em}
     .brand svg{width:26px;height:26px;flex:none}
+    .brand-group{display:flex;align-items:center;flex-wrap:wrap;gap:2px 9px}
+    .brand-group > a + a{color:var(--accent);font:500 .875rem/1.4 var(--sans);white-space:nowrap}
+    @media (max-width:480px){
+      .brand-group{flex-direction:column;align-items:flex-start;padding:7px 0}
+      .brand-group > a + a{margin-left:33px;font-size:.8rem}
+    }
     nav{display:flex;align-items:center;gap:24px}
     nav a{color:var(--muted);text-decoration:none;font-size:.95rem;font-weight:500;white-space:nowrap}
     nav a:hover,nav a[aria-current=page]{color:var(--ink)}
@@ -479,7 +485,10 @@
   <a class="skip" href="#main">Skip to content</a>
   {% set signed_in_nav = request.session.get('github_id') %}
   <header class="site-header"><div class="wrap">
-    <a class="brand" href="/" aria-label="ECC Challenges home"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" style="fill:var(--accent)"/><path d="M24 5c-3 4-7 6-9 9s-2 6 0 7 7 2 9 6" style="fill:none;stroke:var(--accent-ink);stroke-width:2.4;stroke-linecap:round"/><circle cx="9" cy="16" r="2.6" style="fill:var(--accent-ink)"/></svg>ECC Challenges</a>
+    <div class="brand-group">
+      <a class="brand" href="/" aria-label="ECC Challenges home"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" style="fill:var(--accent)"/><path d="M24 5c-3 4-7 6-9 9s-2 6 0 7 7 2 9 6" style="fill:none;stroke:var(--accent-ink);stroke-width:2.4;stroke-linecap:round"/><circle cx="9" cy="16" r="2.6" style="fill:var(--accent-ink)"/></svg>ECC Challenges</a>
+      <a href="https://isogenylabs.io/?utm_source=ecc-challenges&amp;utm_medium=referral&amp;utm_content=byline" target="_blank" rel="noopener">by Isogeny Labs ↗</a>
+    </div>
     <nav class="desktop-nav" aria-label="Main">
       <a href="/"{% if request.url.path == '/' %} aria-current="page"{% endif %}>Challenges</a>
       <a href="/install"{% if request.url.path == '/install' %} aria-current="page"{% endif %}>Contribute</a>
