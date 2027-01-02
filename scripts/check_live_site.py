@@ -33,7 +33,11 @@ Run:  python3 scripts/check_live_site.py [--origin https://ecc-challenges.com]
       python3 scripts/check_live_site.py --json
 
 Exit status is 0 when the live origin matches, 1 when it is behind, and 2 when
-the live origin could not be reached (which is not a drift verdict).
+the check could not be completed -- the live origin was unreachable, or the
+check itself failed to run. Only 1 is a drift verdict, and nothing else may
+produce it: a scheduled runner keys its alarm on the status, so a missing
+dependency or an import error exiting 1 would report a stale deployment that
+was never compared. .github/workflows/live-drift.yml is that runner.
 """
 
 from __future__ import annotations
@@ -204,7 +208,17 @@ def main() -> int:
     if urlsplit(origin).scheme != "https":
         parser.error("--origin must be an HTTPS origin")
 
-    receipt = run(origin)
+    try:
+        receipt = run(origin)
+    except Exception as error:
+        # Deliberately broad. Any failure to *complete* the comparison -- an
+        # uninstalled dependency, a renamed route, a TestClient that will not
+        # start -- must not leave the process exiting 1, because 1 is read as
+        # "the deployment is behind". Losing the traceback is the lesser harm;
+        # reporting drift that was never measured is the greater one.
+        print(f"could not check {origin}: {type(error).__name__}: {error}", file=sys.stderr)
+        return 2
+
     if args.json:
         print(json.dumps(receipt, indent=2))
     else:

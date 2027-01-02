@@ -224,12 +224,23 @@ same path and compares the outcome: a page served here and missing there, a
 redirect the live origin does not honour, a page dropped here and still served
 there. It compares outcomes, never bodies -- the live pages carry live
 figures. Exit 0 means the deployment serves every page this commit serves,
-1 means it is behind, and 2 means the origin could not be reached, which is
-not a drift verdict. A clean run does not prove the two are the same build;
+1 means it is behind, and 2 means the check could not be completed -- the
+origin was unreachable, or the check itself failed to run. Only 1 is a drift
+verdict and nothing else produces it, so a missing dependency cannot be read
+as a stale deployment. A clean run does not prove the two are the same build;
 only an image digest does.
 
 Run it after a deploy, and before concluding that a page is missing because of
 a code problem rather than because it was never released.
+
+You do not have to remember to. `.github/workflows/live-drift.yml` runs the
+same command hourly on `ecc-gke-small` -- this repository's runner that
+demonstrably executes, deliberately not the `RUNS_ON` pool -- and writes the
+verdict to the run's job summary through `scripts/summarise_live_drift.py`.
+It fails the run only on drift; exit 2 is raised as a warning, because a site
+outage is deploy.yml's health poll to report, not this workflow's. Trigger it
+by hand with `workflow_dispatch`, optionally against another origin, to check
+a staging host.
 
 ## 4. Watch and respond
 

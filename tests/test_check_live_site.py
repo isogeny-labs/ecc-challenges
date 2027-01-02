@@ -113,3 +113,74 @@ def test_the_path_list_keeps_out_what_robots_disallows(paths):
 
 def test_the_path_list_has_no_parameterised_routes(paths):
     assert not [path for path in paths if "{" in path]
+
+
+# --- exit status -------------------------------------------------------------
+#
+# The contract in the module docstring and in docs/operations.md is 0 in sync,
+# 1 behind, 2 could not check. Before .github/workflows/live-drift.yml nothing
+# read it, so nothing tested it -- and it was wrong: any exception out of run()
+# left the process exiting 1, which a runner reads as "the deployment is
+# behind". These pin all four cases, the crash included.
+
+import check_live_site  # noqa: E402
+
+
+def _main(monkeypatch, capsys, outcome, argv=("check_live_site.py",)):
+    def fake_run(origin):
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+    monkeypatch.setattr(check_live_site, "run", fake_run)
+    monkeypatch.setattr(sys, "argv", list(argv))
+    status = check_live_site.main()
+    return status, capsys.readouterr()
+
+
+def receipt(behind=False, drift=(), unreachable=()):
+    return {"format": "live-site-drift-v1", "origin": "https://example.invalid",
+            "checked": 62, "behind": behind, "drift": list(drift),
+            "unreachable": list(unreachable)}
+
+
+def test_in_sync_exits_zero(monkeypatch, capsys):
+    status, out = _main(monkeypatch, capsys, receipt())
+    assert status == 0
+    assert "serves every page" in out.out
+
+
+def test_drift_exits_one(monkeypatch, capsys):
+    row = {"path": "/algorithms", "drift": "missing",
+           "here": {"status": 200, "location": None},
+           "live": {"status": 404, "location": None},
+           "detail": "this commit serves /algorithms; the live origin answers 404"}
+    status, out = _main(monkeypatch, capsys, receipt(behind=True, drift=[row]))
+    assert status == 1
+    assert "/algorithms" in out.out
+
+
+def test_unreachable_without_drift_exits_two(monkeypatch, capsys):
+    status, _ = _main(monkeypatch, capsys,
+                      receipt(unreachable=[{"path": "/", "error": "timed out"}]))
+    assert status == 2
+
+
+def test_a_crash_is_two_not_one(monkeypatch, capsys):
+    """The regression: a missing dependency must not read as drift.
+
+    Reproduced on a clean container before this fix -- `import authlib` failed
+    inside local_app() and the process exited 1, the code reserved for "behind".
+    """
+    status, out = _main(monkeypatch, capsys,
+                        ModuleNotFoundError("No module named 'authlib'"))
+    assert status == 2, "a failed check must never be reported as drift"
+    assert "could not check" in out.err
+    assert "authlib" in out.err
+
+
+def test_a_crash_says_nothing_on_stdout(monkeypatch, capsys):
+    """Nothing may reach the receipt path, so --json cannot emit half a receipt."""
+    status, out = _main(monkeypatch, capsys, RuntimeError("boom"),
+                        argv=("check_live_site.py", "--json"))
+    assert status == 2
+    assert out.out == ""
