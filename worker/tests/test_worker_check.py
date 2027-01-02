@@ -6,6 +6,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+from conftest import TOOL_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -28,7 +30,7 @@ def test_check_entry_point_covers_all_curves_without_key_or_worker_state(engine,
     result = subprocess.run(
         [sys.executable, str(ROOT / "worker/client.py"), "--check"],
         env=check_environment(engine, tmp_path, "cpu"),
-        capture_output=True, text=True, timeout=600)
+        capture_output=True, text=True, timeout=TOOL_TIMEOUT)
     assert result.returncode == 0, result.stderr
     # One JSON object and nothing else: a second one printed alongside it (the
     # v4 escape control used to) makes every caller's json.loads fail.
@@ -53,7 +55,7 @@ def test_check_explicit_missing_backend_fails_without_cpu_fallback(engine, probe
     result = subprocess.run(
         [sys.executable, str(ROOT / "worker/client.py"), "--check"],
         env=check_environment(engine, tmp_path, missing),
-        capture_output=True, text=True, timeout=60)
+        capture_output=True, text=True, timeout=TOOL_TIMEOUT)
     assert result.returncode != 0
     assert f"requested {missing} backend is unavailable" in result.stderr
     assert not (tmp_path / "controls").exists()
