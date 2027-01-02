@@ -1,327 +1,104 @@
 {% extends "base.html" %}
-{% import "_names.html" as names %}
-{% block title %}ECC Challenges · The open search for the Certicom keys{% endblock %}
-{% block description %}The Certicom elliptic curve challenges, and a public search for the keys that are still missing. Live work done, expected work and collision odds for every open curve.{% endblock %}
+{% block title %}ECC Challenges · Join the Certicom search{% endblock %}
+{% block description %}Explore the original Certicom elliptic curve challenges and contribute compute to the open search.{% endblock %}
 {% block page_styles %}
-  /* The front page is the instrument panel: one long search, read off a console.
-     These overrides are scoped to this page only (page_styles is per-template),
-     so the rest of the site keeps the light reading palette. */
-  :root{
-    --bg:#0a0f13;--surface:#101920;--sunk:#0d151b;--ink:#e3edf4;--muted:#8ba1b0;--faint:#6f8597;
-    --line:#1d2b35;--accent:#3fd0bb;--accent-ink:#04171a;--accent-soft:#3fd0bb14;--ok:#3fd0bb;
-    --code-bg:#060e12;--code-ink:#dbe8f0;--code-dim:#7f95a4;
-    --serif:var(--sans);
-  }
-  @media (prefers-color-scheme:dark){:root{
-    --bg:#0a0f13;--surface:#101920;--sunk:#0d151b;--ink:#e3edf4;--muted:#8ba1b0;--faint:#6f8597;
-    --line:#1d2b35;--accent:#3fd0bb;--accent-ink:#04171a;--accent-soft:#3fd0bb14;--ok:#3fd0bb;
-    --code-bg:#060e12;--code-ink:#dbe8f0;--code-dim:#7f95a4;
-  }}
-  /* instrument-panel accents, used only here */
-  .console{--live:#3fd0bb;--target:#e0a93b;--done:#668799}
-
-  main.wrap{width:min(1080px,100% - 48px)}
-  /* No serif anywhere on this page: headings share the body grotesque. */
-  .console :is(h1,h2,h3){font-family:var(--sans);letter-spacing:-.02em}
-  .console .eyebrow{font:500 .72rem/1.5 var(--mono);letter-spacing:.17em;text-transform:uppercase;
-    color:var(--faint);margin:0 0 18px}
-  .console .eyebrow b{color:var(--live);font-weight:500}
-
-  /* 1. masthead */
-  .console-head{padding:54px 0 42px;border-bottom:1px solid var(--line)}
-  .console-head h1{font-size:clamp(2.1rem,5.2vw,3.5rem);font-weight:600;line-height:1.05;
-    max-width:16ch;margin:0 0 20px}
-  .console-head .deck{color:var(--muted);max-width:56ch;font-size:1.05rem;margin:0 0 26px}
-  .console-head .actions{display:flex;gap:12px;flex-wrap:wrap}
-
-  .console-head{display:grid;grid-template-columns:1.17fr 1fr;gap:6%;align-items:center}
-  .labs-story{border-left:1px solid var(--line);padding-left:28px}
-  .labs-story h2,.labs-next h2{font:600 1.42rem/1.22 var(--sans);letter-spacing:-.03em;margin:10px 0 14px}
-  .labs-story p,.labs-next p{font:.95rem/1.52 var(--sans);color:var(--muted);margin:11px 0}
-  .labs-story .labs-label,.labs-next .labs-label{font:.7rem/1.5 var(--mono);text-transform:uppercase;
-    color:var(--accent);letter-spacing:.1em;margin:0}
-  .labs-story a,.labs-next a{color:var(--accent);font:600 .95rem/1.5 var(--sans)}
-  .labs-next{display:grid;grid-template-columns:1fr auto;align-items:center;gap:32px;
-    margin-top:32px;padding:32px 0;border-top:1px solid var(--line)}
-  .labs-next p{max-width:70ch}
+  .home-hero{background:var(--surface);color:var(--ink);border-block:3px double var(--line);margin:0;padding:36px 0;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(230px,.75fr);gap:42px;align-items:end}
+  .home-hero h1{font-size:clamp(2.5rem,6vw,4.4rem);line-height:1.02;max-width:12ch;margin:0 0 22px;color:var(--ink)}
+  .home-hero .kicker{color:var(--accent);text-transform:uppercase;letter-spacing:.13em}
+  .home-hero p{color:var(--muted);max-width:55ch}
+  .home-hero .button{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+  .home-hero .button.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+  .hero-aside{border-top:2px solid var(--accent);padding-top:18px;color:var(--muted)}
+  .hero-aside strong{display:block;color:var(--ink);font:500 2.4rem/1.1 var(--serif);margin-bottom:8px}
+  .hero-aside p{font-size:.9rem;margin:0}
+  .home-intro{margin:34px 0 20px;display:flex;align-items:end;justify-content:space-between;gap:24px}
+  .home-intro h2{margin:0;max-width:21ch}
+  .home-intro p{margin:0;max-width:34ch}
+  .home-filters{display:flex;gap:22px;border-bottom:1px solid var(--line);margin:0 0 20px}
+  .home-filters label{position:relative;cursor:pointer;padding:8px 0 12px;color:var(--muted)}
+  .home-filters input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+  .home-filters label:has(:checked){color:var(--ink);border-bottom:2px solid var(--accent);font-weight:650}
+  .home-filters label:has(:focus-visible){outline:2px solid var(--accent);outline-offset:3px}
+  #campaigns:has([value=unsolved]:checked) .solved-card,#campaigns:has([value=solved]:checked) .unsolved-card{display:none}
+  .challenge-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+  .challenge-card{display:flex;flex-direction:column;min-height:136px;border:1px solid var(--line);border-radius:7px;padding:18px;color:var(--ink);text-decoration:none;background:var(--surface);transition:border-color .15s,transform .15s}
+  .challenge-card:hover{border-color:var(--accent);transform:translateY(-2px)}
+  .challenge-card .card-top{display:flex;justify-content:space-between;gap:12px;align-items:start}
+  .challenge-card strong{font:600 1.3rem/1.2 var(--sans);letter-spacing:-.03em}
+  .challenge-card .card-arrow{font-size:1.2rem;color:var(--accent)}
+  .challenge-card .card-kind{color:var(--muted);font-size:.9rem;margin:7px 0 auto}
+  .challenge-card .card-bottom{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px 10px;align-items:end;font-size:.82rem;color:var(--muted);border-top:1px solid var(--line);padding-top:12px;margin-top:18px}
+  .challenge-card .card-bottom b{color:var(--muted);font-weight:500}
+  .challenge-card .card-metrics{display:grid;gap:2px;margin-top:12px;font-size:.82rem;color:var(--muted);font-variant-numeric:tabular-nums}
+  .challenge-card .card-metrics strong{font:650 1rem var(--sans);color:var(--ink)}
+  .challenge-card .card-metrics small{font-size:.76rem;color:var(--faint)}
+  .home-note{font-size:.85rem;color:var(--muted);margin:18px 0 0}
+  .home-next{display:grid;grid-template-columns:1fr 1fr;gap:50px}
+  .labs-story,.labs-next{border-top:1px solid var(--line);padding-top:24px;margin-top:36px}
+  .labs-story{max-width:78ch}
+  .labs-story .kicker,.labs-next .kicker{color:var(--accent)}
+  .labs-next{display:grid;grid-template-columns:1fr auto;gap:24px;align-items:center}
   .labs-links{display:grid;gap:8px}
-  .labs-links a + a{font-weight:400;font-size:.9rem}
-  @media (max-width:900px){
-    .console-head,.labs-next{grid-template-columns:1fr;gap:24px}
-    .labs-story{padding-left:18px;max-width:66ch}
-  }
-
-  /* 2. the instrument */
-  .instrument{border:1px solid var(--line);background:var(--surface);border-radius:4px;
-    margin:38px 0 0;padding:26px 28px 24px;position:relative}
-  .instrument::before{content:"";position:absolute;inset:0 auto auto 0;width:3px;height:100%;
-    background:var(--live);border-radius:4px 0 0 4px}
-  .inst-top{display:flex;justify-content:space-between;align-items:baseline;gap:18px;flex-wrap:wrap}
-  .inst-name{font:600 1.15rem/1.2 var(--sans);color:var(--ink);text-decoration:none}
-  .inst-name:hover{color:var(--live)}
-  .inst-sub{font:.8rem/1.5 var(--mono);color:var(--faint);letter-spacing:.04em}
-  .readout{display:flex;gap:40px;flex-wrap:wrap;margin:26px 0 22px}
-  .readout .cell{min-width:0}
-  .readout .k{display:block;font:500 .68rem/1.6 var(--mono);letter-spacing:.15em;
-    text-transform:uppercase;color:var(--faint);margin-bottom:6px}
-  .readout .v{font:400 1.95rem/1 var(--mono);color:var(--ink);font-variant-numeric:tabular-nums;
-    letter-spacing:-.02em;white-space:nowrap}
-  .readout .v.lead-figure{font-size:2.9rem;color:var(--live)}
-  .readout .v sup{font-size:.52em;top:-.62em;position:relative;vertical-align:baseline;
-    letter-spacing:0;margin-left:1px}
-  .readout .v small{font-size:.36em;color:var(--faint);letter-spacing:.12em;margin-left:5px;
-    text-transform:uppercase;vertical-align:.25em}
-
-  /* the odds plot: how a rho search's chance of success grows with work.
-     A published property of the method, not this project's live progress. */
-  .odds{margin:6px 0 0}
-  .odds svg{display:block;width:100%;height:auto;overflow:visible}
-  .odds .curve{fill:none;stroke:var(--live);stroke-width:2.2;stroke-linejoin:round}
-  .odds .under{fill:var(--live);opacity:.07}
-  .odds .base{stroke:var(--line);stroke-width:1}
-  .odds .mark{stroke:var(--line);stroke-width:1;stroke-dasharray:2 3}
-  .odds .mark.expect{stroke:var(--target);stroke-dasharray:none}
-  .odds .dot{fill:var(--live)}
-  .odds .dot.expect{fill:var(--target)}
-  .odds .pv{font:600 11px var(--mono);fill:var(--ink)}
-  .odds .pv.expect{fill:var(--target)}
-  .odds .px{font:11px var(--mono);fill:var(--faint)}
-  .odds .px.expect{fill:var(--target)}
-  .odds-cap{display:flex;justify-content:space-between;gap:16px;margin-top:10px;
-    font:.7rem/1.5 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
-  .inst-note{font-size:.84rem;color:var(--faint);margin:16px 0 0;max-width:72ch}
-  .inst-note a{color:var(--muted)}
-
-  /* 3. the ladder */
-  .ladder-head{display:flex;justify-content:space-between;align-items:flex-end;gap:22px;
-    flex-wrap:wrap;margin:56px 0 0}
-  .ladder-head h2{font-size:1.4rem;font-weight:600;margin:0 0 6px}
-  .ladder-head p{color:var(--muted);margin:0;max-width:48ch;font-size:.92rem}
-  /* a console mode switch, not a tab row */
-  .modes{display:inline-flex;border:1px solid var(--line);border-radius:3px;overflow:hidden;
-    background:var(--sunk)}
-  .modes label{position:relative;cursor:pointer;padding:7px 15px;color:var(--muted);
-    font:500 .74rem/1.4 var(--mono);letter-spacing:.11em;text-transform:uppercase;
-    border-right:1px solid var(--line)}
-  .modes label:last-child{border-right:0}
-  .modes input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
-  .modes label:has(:checked){background:var(--live);color:var(--accent-ink)}
-  .modes label:has(:focus-visible){outline:2px solid var(--live);outline-offset:-2px}
-  #ladder:has([value=open]:checked) .is-solved,
-  #ladder:has([value=solved]:checked) .is-open{display:none}
-
-  .rungs{margin:0;border-top:1px solid var(--line)}
-  .rung{display:grid;grid-template-columns:22px minmax(190px,1.2fr) minmax(0,2fr) 92px 104px;
-    align-items:center;gap:0 18px;padding:13px 6px;border-bottom:1px solid var(--line);
-    text-decoration:none;color:var(--ink)}
-  .rung:hover{background:var(--surface)}
-  .rung:hover .rung-name{color:var(--live)}
-  .rung svg{width:17px;height:17px;fill:none;stroke:var(--tone,var(--faint));stroke-width:1.8;
-    stroke-linecap:round}
-  .rung-name{font:600 .98rem/1.25 var(--sans);letter-spacing:-.01em}
-  .rung-kind{display:block;font:400 .76rem/1.5 var(--sans);color:var(--faint);margin-top:2px;
-    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  /* the log-scale position bar: where this curve sits on the whole ladder */
-  .scale{position:relative;height:22px}
-  .scale i{position:absolute;top:10px;left:0;right:0;height:1px;background:var(--line)}
-  .scale b{position:absolute;top:5px;width:2px;height:11px;background:var(--tone,var(--faint));
-    transform:translateX(-1px)}
-  .scale u{position:absolute;top:10px;left:0;height:1px;background:var(--tone,var(--faint));opacity:.45}
-  .rung-ops{font:.92rem/1 var(--mono);color:var(--muted);font-variant-numeric:tabular-nums;
-    text-align:right;white-space:nowrap}
-  .rung-state{font:500 .68rem/1.35 var(--mono);letter-spacing:.09em;text-transform:uppercase;
-    text-align:right;color:var(--faint);white-space:normal}
-  .rung-state.live{color:var(--live)}
-  .rung.tone-live{--tone:var(--live)}
-  .rung.tone-done{--tone:var(--done)}
-  .rung.tone-idle{--tone:var(--faint)}
-  .rung.is-solved{color:var(--done)}
-  .rung.is-solved .rung-name{color:var(--done);font-weight:500}
-  .ladder-axis{display:grid;grid-template-columns:22px minmax(190px,1.2fr) minmax(0,2fr) 92px 104px;
-    gap:0 18px;margin-top:30px;padding:0 6px 8px;font:500 .66rem/1.5 var(--mono);
-    letter-spacing:.14em;text-transform:uppercase;color:var(--faint)}
-  .ladder-axis .r{text-align:right}
-  .ladder-axis .ax-scale{display:flex;justify-content:space-between;align-items:baseline}
-  .ladder-axis .ax-scale em{font-style:normal}
-  .ladder-axis .ax-scale em:nth-child(2){color:var(--faint)}
-  .ladder-note{font-size:.84rem;color:var(--faint);margin:16px 0 0}
-  .ladder-note a{color:var(--muted)}
-
-  /* 4. end panels */
-  .closers{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);
-    border:1px solid var(--line);border-radius:4px;margin:56px 0 8px;overflow:hidden}
-  .closers > div{background:var(--bg);padding:26px 26px 24px}
-  .closers h3{font-size:1.08rem;font-weight:600;margin:0 0 10px}
-  .closers p{color:var(--muted);font-size:.93rem;margin:0 0 14px}
-  .closers a.go{font:500 .78rem/1.5 var(--mono);letter-spacing:.1em;text-transform:uppercase;
-    color:var(--live);text-decoration:none}
-  .closers a.go:hover{text-decoration:underline}
-  .site-footer .powered img{content:url(/assets/isogeny-labs-dark.png)}
-
-  @media (max-width:860px){
-    .rung,.ladder-axis{grid-template-columns:22px minmax(0,1fr) 92px 104px}
-    .rung .scale,.ladder-axis .ax-scale{display:none}
-    .readout{gap:28px}
-  }
-  @media (max-width:620px){
-    .console-head{padding:36px 0 30px}
-    .instrument{padding:20px 18px 18px}
-    .readout .v.lead-figure{font-size:2.2rem}
-    .ladder-head{margin-top:40px}
-    .closers{grid-template-columns:1fr}
-    .rung,.ladder-axis{grid-template-columns:22px minmax(0,1fr) 72px;gap:0 12px}
-    .rung .rung-state,.ladder-axis .ax-state{display:none}
-  }
-  @media (prefers-reduced-motion:reduce){.rung{transition:none}}
+  @media(max-width:740px){.home-hero{grid-template-columns:1fr;gap:20px;padding:34px 30px}.hero-aside{max-width:45ch}.challenge-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.home-intro{display:block}.home-intro p{margin-top:10px}.home-next{gap:24px}.labs-next{grid-template-columns:1fr}}
+  @media(max-width:500px){.home-hero{padding:28px 0}.home-hero h1{font-size:2.35rem}.home-hero .actions{margin-top:18px}.hero-aside strong{font-size:1.8rem}.home-filters{gap:12px}.home-filters label{font-size:.88rem}.challenge-grid,.home-next{grid-template-columns:1fr}.challenge-card{min-height:118px}.home-intro{margin-top:28px}}
+  @media(prefers-reduced-motion:reduce){.challenge-card{transition:none}.challenge-card:hover{transform:none}}
 {% endblock %}
 {% block content %}
 {% set unsolved = challenges|rejectattr("solved_in_2009")|list|length %}
-{% set solved = challenges|length - unsolved %}
 {% set accepting = namespace(count=0) %}
 {% if snapshot %}{% for row in snapshot.campaigns %}{% if row.received_points is not none and not row.solved_in_2009 %}{% set accepting.count = accepting.count + 1 %}{% endif %}{% endfor %}{% endif %}
-{% set k130 = snapshot.campaigns|selectattr("id", "equalto", "ecc2k-130")|first if snapshot else none %}
-{% set flagship = (k130.including_historical or k130) if k130 else none %}
-{# the ladder's shared log axis, in bits of expected work #}
-{% set axis_lo = 35 %}{% set axis_hi = 185 %}
-{# P(k) = 1 - exp(-(pi/4)(k/E)^2), sampled across 0 .. 2.42 E; the same model as /algorithms#estimate #}
-{% set odds_path = "0.0,86.0 24.8,85.3 49.6,83.3 74.4,80.1 99.2,75.8 124.0,70.7 148.8,64.8 173.6,58.5 198.3,52.0 223.1,45.5 247.9,39.2 272.7,33.2 297.5,27.8 322.3,22.8 347.1,18.4 371.9,14.7 396.7,11.5 421.5,8.9 446.3,6.8 471.1,5.0 495.9,3.7 520.7,2.7 545.5,1.9 570.2,1.3 600.0,0.9" %}
-{% set odds_marks = [(24.8, "10%", 0.8, false), (124.0, "50%", 17.8, false), (247.9, "expected", 54.4, true), (424.0, "171%", 89.9, false), (600.0, "242%", 99.0, false)] %}
-<div class="console">
-
-  <section class="console-head">
-    <div>
-      <p class="eyebrow">Certicom ECC challenge · issued 1997 · {{ solved }} solved · <b>{{ unsolved }} open</b></p>
-      <h1>The last {{ unsolved }} Certicom keys.</h1>
-      <p class="deck">Ten of the twenty-four fell between 1997 and 2004. The rest are open because
-        nobody has spent the compute, not because anyone found a better attack. This is the public
-        attempt: install a worker and it joins the search already in progress.</p>
-      <div class="actions">
-        <a class="button" href="/install">Start contributing</a>
-        <a class="button ghost" href="#ladder">See the ladder</a>
-      </div>
-    </div>
-    <aside class="labs-story" aria-labelledby="labs-story-title">
-      <p class="labs-label">Why Isogeny Labs runs ECC Challenges</p>
-      <h2 id="labs-story-title">What happens when your team needs to change its cryptography?</h2>
-      <p>ECC Challenges brings cryptographic research into the open. Our mission is to give every
-        organization the expertise and engineering capacity to act on it, even without an in-house cryptographer.</p>
-      <p>Post-quantum migration can take years. A vulnerability uncovered by AI may need a fix today.
-        Few teams have enough specialists for both.</p>
-      <p>Our AI agents test upgrades and fixes in parallel. You approve the rollout. The agents
-        deploy the changes and verify that your clients still connect.</p>
-      <a href="https://isogenylabs.io/proof/?utm_source=ecc-challenges&amp;utm_medium=referral&amp;utm_content=story" target="_blank" rel="noopener">See how we verify a rollout ↗</a>
-    </aside>
-  </section>
-
-  <section class="instrument" aria-labelledby="inst-title">
-    <div class="inst-top">
-      <div>
-        <p class="eyebrow" style="margin-bottom:8px">The flagship search</p>
-        <a class="inst-name" id="inst-title" href="/challenges/ecc2k-130">ECC2K-130</a>
-        <p class="inst-sub">Koblitz curve over GF(2<sup>131</sup>) · Frobenius walk on 262-point classes</p>
-      </div>
-      <p class="inst-sub">{% if snapshot and snapshot.as_of %}Project figures as of <time datetime="{{ snapshot.as_of }}">{{ snapshot.as_of[:16].replace("T", " ") }} UTC</time>{% else %}Live figures are unavailable{% endif %}</p>
-    </div>
-
-    <div class="readout">
-      <div class="cell"><span class="k">Expected work</span>
-        <span class="v lead-figure">2<sup>60.81</sup><small>steps</small></span></div>
-      <div class="cell"><span class="k">On one RTX PRO 6000</span>
-        <span class="v">~4<small>years</small></span></div>
-      <div class="cell"><span class="k">Accepting work</span>
-        <span class="v">{{ accepting.count if snapshot else "—" }}<small>of {{ unsolved }} open</small></span></div>
-    </div>
-
-    {# The odds curve P(k) = 1 - exp(-(pi/4)(k/E)^2): a property of rho itself,
-       drawn from the published model rather than from this project's own progress. #}
-    <div class="odds">
-      <svg viewBox="-6 -16 620 126" role="img"
-           aria-label="The chance that a rho search has found a collision, against the work done as a share of the expected work: 0.8% at a tenth of it, 18% at a half, 54% at the expected work, 90% at 1.71 times and 99% at 2.42 times.">
-        <polygon class="under" points="0,86 {{ odds_path }} 600,86"/>
-        <polyline class="curve" points="{{ odds_path }}"/>
-        <line class="base" x1="0" y1="86" x2="600" y2="86"/>
-        {% for x, share, prob, is_e in odds_marks %}
-        <line class="mark{{ ' expect' if is_e }}" x1="{{ x }}" y1="{{ 86 - prob * 0.86 }}" x2="{{ x }}" y2="86"/>
-        <circle class="dot{{ ' expect' if is_e }}" cx="{{ x }}" cy="{{ 86 - prob * 0.86 }}" r="2.6"/>
-        <text class="pv{{ ' expect' if is_e }}" x="{{ x }}" y="{{ 78 - prob * 0.86 }}" text-anchor="middle">{{ prob }}%</text>
-        <text class="px{{ ' expect' if is_e }}" x="{{ x }}" y="100" text-anchor="middle">{{ share }}</text>
-        {% endfor %}
-      </svg>
-      <p class="odds-cap"><span>Work done, as a share of the expected</span><span>Chance a collision has appeared</span></p>
-    </div>
-    <p class="inst-note">Rho is a random search, so the expected work is not a deadline: reaching it
-      leaves the odds a little better than even, and about one search in ten needs 1.7 times as
-      much. <a href="/algorithms#estimate">How the estimate is built</a> ·
-      <a href="/status">what this project has done so far</a>.</p>
-  </section>
-
-  <section id="ladder" aria-labelledby="catalogue-title">
-    <div class="ladder-head">
-      <div>
-        <h2 id="catalogue-title">The ladder</h2>
-        <p>Every challenge placed on one scale of expected work. Each rung up is a doubling, and the
-          twenty-four span more than a hundred of them.</p>
-      </div>
-      <div class="modes" role="radiogroup" aria-label="Filter challenges">
-        {% for key, label in [('open', 'Open'), ('all', 'All'), ('solved', 'Solved')] %}
-        <label><input type="radio" name="show" value="{{ key }}"{% if loop.first %} checked{% endif %}>{{ label }}</label>
-        {% endfor %}
-      </div>
-    </div>
-
-    <div class="ladder-axis" aria-hidden="true">
-      <span></span><span>Challenge</span><span class="ax-scale"><em>2<sup>{{ axis_lo }}</sup></em><em>expected operations</em><em>2<sup>{{ axis_hi }}</sup></em></span>
-      <span class="r">Expected</span><span class="r ax-state">State</span>
-    </div>
-    <div class="rungs">
-      {% for challenge in challenges|sort(attribute="family_order")|sort(attribute="estimated_operations_log2") %}
-        {% set row = snapshot.campaigns|selectattr("id", "equalto", challenge.id)|first if snapshot else none %}
-        {% set is_open = row and row.received_points is not none and not challenge.solved_in_2009 %}
-        {% set pos = ((challenge.estimated_operations_log2 - axis_lo) / (axis_hi - axis_lo) * 100)|round(2) %}
-        <a class="rung {{ 'is-solved tone-done' if challenge.solved_in_2009 else ('is-open tone-live' if is_open else 'is-open tone-idle') }}" href="/{{ 'results' if challenge.solved_in_2009 else 'challenges' }}/{{ challenge.id }}">
-          {{ names.symbol(challenge) }}
-          <span><span class="rung-name">{{ challenge.public().name }}</span>
-            <span class="rung-kind">{{ challenge.curve_label }} · {{ challenge.field_bits }}-bit · {{ level_labels[challenge.level] }}</span></span>
-          <span class="scale" aria-hidden="true"><i></i><u style="width:{{ pos }}%"></u><b style="left:{{ pos }}%"></b></span>
-          <span class="rung-ops">{{ challenge.estimated_operations_log2|pow2(1) }}</span>
-          <span class="rung-state{{ ' live' if is_open }}">{% if challenge.solved_in_2009 %}{{ solved_dates[challenge.id][-4:] }}{% elif is_open %}Accepting{% elif snapshot %}Reference only{% else %}Status unavailable{% endif %}</span>
-        </a>
-      {% endfor %}
-    </div>
-    <p class="ladder-note">Expected operations are Certicom's published estimates, from their
-      <a href="{{ catalog_source }}">{{ catalog_date|longdate }} report</a>; they already include the
-      negation and Frobenius savings. <a href="/algorithms">What each attack needs from a curve</a> ·
-      <a href="/status">Project activity</a>.</p>
-  </section>
-
-  <section class="closers" id="how">
-    <div>
-      <h3>Put spare compute to work</h3>
-      <p>One program walks one curve and uploads the rare points it finds. It keeps a local
-        checkpoint, survives a preempted cloud GPU, and needs only outbound HTTPS.</p>
-      <a class="go" href="/install">Install a worker →</a>
-    </div>
-    <div>
-      <h3>How the work is checked</h3>
-      <p>Points are checked for shape on upload and sampled for replay against an independent
-        implementation. Any candidate key is recomputed and tested against the published target
-        before anything is announced.</p>
-      <a class="go" href="/algorithms#checks">Read the verification design →</a>
-    </div>
-  </section>
-
-  <section class="labs-next" aria-labelledby="labs-next-title">
-    <div>
-      <p class="labs-label">Isogeny Labs · Agentic AI for cryptography</p>
-      <h2 id="labs-next-title">Would every client still connect after an upgrade?</h2>
-      <p>Start with one service. See how our agents test a change in isolation, deploy it with
-        your approval, and verify it in production.</p>
-    </div>
-    <div class="labs-links">
-      <a href="https://isogenylabs.io/?utm_source=ecc-challenges&amp;utm_medium=referral&amp;utm_content=closing" target="_blank" rel="noopener">Explore Isogeny Labs ↗</a>
-      <a href="https://isogenylabs.io/?utm_source=ecc-challenges&amp;utm_medium=referral&amp;utm_content=updates#subscribe" target="_blank" rel="noopener">Get research and product updates ↗</a>
-    </div>
-  </section>
-
-</div>
+{% set live_as_of = snapshot.as_of if snapshot else none %}
+<section class="home-hero" id="home-live" data-live-region data-live-as-of="{{ live_as_of or '' }}" aria-labelledby="home-title">
+  <div>
+    <p class="kicker">The original Certicom challenges</p>
+    <h1 id="home-title">An open search for elliptic curve keys.</h1>
+    <p>Explore the published challenges, follow the shared search, and put your own CPU or GPU to work.</p>
+    <div class="actions"><a class="button" href="/install">Start contributing</a><a class="button ghost" href="#campaigns">Explore challenges</a></div>
+  </div>
+  <div class="hero-aside">
+    <strong>{{ accepting.count if snapshot else "—" }} challenge{{ '' if snapshot and accepting.count == 1 else 's' }} accepting work</strong>
+    <p>of {{ unsolved }} unsolved challenges.</p>
+    {% if snapshot and snapshot.as_of %}<p class="snapshot-note">Project figures as of <time datetime="{{ snapshot.as_of }}">{{ snapshot.as_of[:16].replace("T", " ") }} UTC</time>.</p>
+    {% elif not snapshot %}<p class="snapshot-note">Live figures are unavailable. Challenge details remain available below.</p>{% endif %}
+  </div>
+</section>
+{% include "_live.html" %}
+<section class="labs-story" aria-labelledby="labs-story-title">
+  <p class="kicker">Why Isogeny Labs runs ECC Challenges</p>
+  <h2 id="labs-story-title">What happens when your team needs to change its cryptography?</h2>
+  <p>ECC Challenges brings cryptographic research into the open. Our mission is to give every organization the expertise and engineering capacity to act on it, even without an in-house cryptographer.</p>
+  <p>Post-quantum migration can take years. A vulnerability uncovered by AI may need a fix today. Few teams have enough specialists for both.</p>
+  <p>Our AI agents test upgrades and fixes in parallel. You approve the rollout. The agents deploy the changes and verify that your clients still connect.</p>
+  <a href="https://isogenylabs.io/proof/?utm_source=ecc-challenges&amp;utm_medium=referral&amp;utm_content=story" target="_blank" rel="noopener">See how we verify a rollout ↗</a>
+</section>
+<section id="campaigns" aria-labelledby="catalogue-title">
+  <div class="home-intro"><div><p class="kicker">The collection</p><h2 id="catalogue-title">Choose a challenge to explore.</h2></div><p class="muted">These are the fixed Certicom problems, not a daily puzzle. Open challenges accept worker contributions.</p></div>
+  <div class="home-filters" role="radiogroup" aria-label="Filter challenges">
+    {% for key, label, count in [('unsolved', 'Unsolved', unsolved), ('all', 'All', challenges|length), ('solved', 'Solved', challenges|length - unsolved)] %}
+    <label><input type="radio" name="show" value="{{ key }}"{% if loop.first %} checked{% endif %}>{{ label }} ({{ count }})</label>
+    {% endfor %}
+  </div>
+  <div class="challenge-grid" id="home-cards" data-live-region>
+    {% for challenge in challenges|sort(attribute="family_order")|sort(attribute="field_bits")|sort(attribute="solved_in_2009") %}
+      {% set row = snapshot.campaigns|selectattr("id", "equalto", challenge.id)|first if snapshot else none %}
+      {% set is_open = row and row.received_points is not none and not challenge.solved_in_2009 %}
+      {% set est = (row.including_historical or row) if row else none %}
+      <a class="challenge-card {{ 'solved-card' if challenge.solved_in_2009 else 'unsolved-card' }}" href="/{{ 'results' if challenge.solved_in_2009 else 'challenges' }}/{{ challenge.id }}">
+        <span class="card-top"><strong>{{ challenge.public().name }}</strong><span class="card-arrow" aria-hidden="true">↗</span></span>
+        <span class="card-kind">{{ challenge.curve_label }}</span>
+        {% if is_open %}<span class="card-metrics"><span><strong>{{ est.expected_work_percent|percent if est and est.expected_work_percent is not none else '—' }}</strong> of expected work</span><span><strong>{{ "%.3g"|format(row.points_per_second) if row.points_per_second is defined and row.points_per_second is not none else '—' }}</strong> points/sec <small>({{ snapshot.rate_window_hours }} h average)</small></span></span>{% endif %}
+        <span class="card-bottom"><span>{{ challenge.field_bits }}-bit field · {{ level_labels[challenge.level] }}</span><b>{% if challenge.solved_in_2009 %}Solved{% elif is_open %}Accepting work{% elif snapshot %}Reference only{% else %}Status unavailable{% endif %}</b></span>
+      </a>
+    {% endfor %}
+  </div>
+  <p class="home-note">Based on <a href="{{ catalog_source }}">Certicom’s {{ catalog_date|longdate }} report</a>. <a href="/status">View project activity</a>.</p>
+</section>
+<section class="section home-next" id="how">
+  <div><p class="kicker">Contribute</p><h2>Put spare compute to work.</h2><p class="muted">Install a worker, keep its local checkpoint, and contribute useful points to an open challenge.</p><p><a href="/install">Install a worker →</a></p></div>
+  <div><p class="kicker">Verification</p><h2>See how work is checked.</h2><p class="muted">The project validates new points before collision search and checks any candidate key against the published target.</p><p><a href="/algorithms#checks">Read the verification design →</a></p></div>
+</section>
+<section class="labs-next" aria-labelledby="labs-next-title">
+  <div><p class="kicker">Isogeny Labs · Agentic AI for cryptography</p><h2 id="labs-next-title">Would every client still connect after an upgrade?</h2><p>Start with one service. See how our agents test a change in isolation, deploy it with your approval, and verify it in production.</p></div>
+  <div class="labs-links"><a href="https://isogenylabs.io/?utm_source=ecc-challenges&amp;utm_medium=referral&amp;utm_content=closing" target="_blank" rel="noopener">Explore Isogeny Labs ↗</a><a href="https://isogenylabs.io/?utm_source=ecc-challenges&amp;utm_medium=referral&amp;utm_content=updates#subscribe" target="_blank" rel="noopener">Get research and product updates ↗</a></div>
+</section>
 {% endblock %}

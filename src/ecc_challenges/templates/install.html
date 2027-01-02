@@ -1,6 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Install a worker · ECC Challenges{% endblock %}
 {% block description %}Install the ECC Challenges worker on Linux, macOS or Windows with one command, or run it in Docker. Sign in, create a key, start the worker.{% endblock %}
+{% block page_styles %}
+  .hardware-table td:nth-child(2){white-space:normal}
+  .hardware-table .num{font-family:var(--mono)}
+  .hardware-table .pending-rate{color:var(--faint);font-family:var(--sans)}
+  @media(max-width:560px){.hardware-table{table-layout:fixed;font-size:.78rem}.hardware-table th,.hardware-table td{padding:8px 5px;white-space:normal}.hardware-table th:nth-child(2),.hardware-table td:nth-child(2){display:none}.hardware-table th:first-child{width:38%}.hardware-table th:nth-child(3){width:25%}.hardware-table th:last-child{width:37%}}
+{% endblock %}
 {% block content %}
 <h1>Install a worker</h1>
 <p class="lead">One program walks one curve and uploads the distinguished points it finds. Install it on a laptop, a server or a rented GPU; it keeps its data directory and needs only outbound HTTPS.</p>
@@ -10,6 +16,21 @@
   <li><h3>Run one command</h3><p>Pick your system below. The command downloads the worker, builds it for your machine and offers to start it on the default challenge, ECCp-131.</p></li>
   <li><h3>Watch it work</h3><p>Your <a href="/dashboard">dashboard</a> shows each run's health and uploads; the <a href="/status">status page</a> shows every challenge. Stop with Ctrl-C and run the printed command to resume.</p></li>
 </ol>
+
+<section class="section" id="hardware-benchmarks" aria-labelledby="hardware-title">
+  <div class="section-head"><h2 id="hardware-title">Hardware benchmarks</h2><p class="muted">Observed walk iterations per second for named hardware. Pick the row for the challenge and backend you plan to run.</p></div>
+  <div class="table-wrap"><table class="hardware-table">
+    <thead><tr><th>Hardware</th><th>Backend</th><th>Challenge</th><th class="num">Iterations/s</th></tr></thead>
+    <tbody>
+      <tr><td>Apple M4 Pro</td><td>CPU, 10 threads</td><td>ECC2-131</td><td class="num">1,004,386</td></tr>
+      <tr><td>Apple M4 Pro</td><td>CPU, 10 threads</td><td>ECCp-131</td><td class="num">6,537,224</td></tr>
+      <tr><td>Apple M4 Pro</td><td>Metal GPU</td><td>ECC2-131</td><td class="num">208,630</td></tr>
+      <tr><td>Apple M4 Pro</td><td>Metal GPU</td><td>ECCp-131</td><td class="num">1,908,725</td></tr>
+      <tr><td>NVIDIA RTX 4090</td><td>CUDA GPU</td><td>All curves</td><td class="num pending-rate">Rate pending</td></tr>
+    </tbody>
+  </table></div>
+  <p class="table-note">M4 Pro figures are historical observed rates from <code>benchmarks/rho131/README.md</code> and its raw runs, using walk 4. The CPU numbers are the best observed wall-clock rounds with Python checks; Metal numbers are medians. The host was busy, so these are rough guides, not guaranteed rates for the current release. The RTX 4090 check in <code>verification/hardware-20261019/README.md</code> tested correctness without measuring throughput. Other common CPU and GPU models need a measured run before we can show a credible rate. Your <a href="/dashboard">dashboard</a> reports your own run’s estimated iterations/s from accepted points over 24 hours.</p>
+</section>
 
 <div class="os-tabs" id="systems">
   {% for id, name in [("linux", "Linux"), ("macos", "macOS"), ("windows", "Windows"), ("other", "Docker &amp; cloud")] %}
