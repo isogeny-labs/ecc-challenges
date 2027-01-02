@@ -110,13 +110,26 @@ def reference(c, original, table, dp_bits, count):
     return states, dps, sorted(partition_indices)
 
 
+# How long one engine run may take before it is treated as hung. This is a
+# deadlock detector, not a performance budget: the heaviest control here is the
+# v4 escape, 256 lanes x 65536 steps, which measures 1.7 s (CMake Release) and
+# 2.4 s (g++ -O2) on an idle x86-64 box. It was 120 s, and on 2027-01-01 that
+# was not enough on wrx90-9 -- no other job from this repository shared the
+# machine, and the suite took 558 s there against about 40 s on an idle one, so
+# the runner is far slower than the value assumed. Raising it keeps the
+# detector and removes the false failure; the calling job's own
+# `timeout-minutes` still bounds the worst case. ECC_CHECK_TIMEOUT overrides it.
+ENGINE_TIMEOUT = float(os.environ.get("ECC_CHECK_TIMEOUT") or 600)
+
+
 def invoke(binary, backend, folder, job_bytes, input_bytes, expect_success=True):
     folder.mkdir()
     jp, ip, op, dp = [folder / n for n in ("job.bin", "in.bin", "out.bin", "dp.bin")]
     jp.write_bytes(job_bytes)
     ip.write_bytes(input_bytes)
     cmd = [str(binary), "--backend", backend, str(jp), str(ip), str(op), str(dp)]
-    completed = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+    completed = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               timeout=ENGINE_TIMEOUT)
     (folder / "stdout.txt").write_bytes(completed.stdout)
     (folder / "stderr.txt").write_bytes(completed.stderr)
     (folder / "command.json").write_text(json.dumps(cmd))

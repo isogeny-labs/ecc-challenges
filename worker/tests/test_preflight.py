@@ -17,6 +17,8 @@ import threading
 
 import pytest
 
+from conftest import TOOL_TIMEOUT
+
 import client as entry
 import preflight
 
@@ -436,7 +438,8 @@ def subprocess_env(tmp_path, **overrides):
 def test_entry_point_exits_with_the_preflight_code(tmp_path):
     result = subprocess.run(
         [sys.executable, str(ROOT / "worker/client.py"), "--preflight"],
-        env=subprocess_env(tmp_path), capture_output=True, text=True, timeout=120)
+        env=subprocess_env(tmp_path), capture_output=True, text=True,
+        timeout=TOOL_TIMEOUT)
     assert result.returncode == preflight.EXIT_KEY_MISSING
     assert json.loads(result.stdout)["status"] == "key_missing"
     assert "key_missing" in result.stderr
@@ -447,7 +450,8 @@ def test_ordinary_start_exits_with_the_same_code_as_preflight(tmp_path):
     """A container that dies enrolling is classified without reading its log."""
     result = subprocess.run(
         [sys.executable, str(ROOT / "worker/client.py")],
-        env=subprocess_env(tmp_path), capture_output=True, text=True, timeout=120)
+        env=subprocess_env(tmp_path), capture_output=True, text=True,
+        timeout=TOOL_TIMEOUT)
     assert result.returncode == preflight.EXIT_KEY_MISSING
     assert "status=key_missing" in result.stderr
 
@@ -455,5 +459,6 @@ def test_ordinary_start_exits_with_the_same_code_as_preflight(tmp_path):
 def test_unknown_argument_exits_usage(tmp_path):
     result = subprocess.run(
         [sys.executable, str(ROOT / "worker/client.py"), "--wat"],
-        env=subprocess_env(tmp_path), capture_output=True, text=True, timeout=120)
+        env=subprocess_env(tmp_path), capture_output=True, text=True,
+        timeout=TOOL_TIMEOUT)
     assert result.returncode == preflight.EXIT_USAGE

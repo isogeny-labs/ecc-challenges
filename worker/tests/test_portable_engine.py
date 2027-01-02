@@ -16,6 +16,8 @@ import subprocess
 
 import pytest
 
+from conftest import TOOL_TIMEOUT
+
 from ecc_challenges.multicurve.codec import WALK_V2, Namespace, Record
 from ecc_challenges.multicurve.instances import instance_ids
 from generic.runtime import NativeState, run_round
@@ -49,7 +51,7 @@ def has_metal_device(probe):
 
 def test_self_test_and_probe(engine, probe):
     result = subprocess.run([str(engine), "--self-test"], check=True,
-                            capture_output=True, text=True, timeout=120)
+                            capture_output=True, text=True, timeout=TOOL_TIMEOUT)
     assert json.loads(result.stdout)["self_test"] == "passed"
     assert probe["backends"][0] == "cpu"
     assert probe["cpu_threads"] >= 1
@@ -71,11 +73,11 @@ def test_engine_compiles_with_windows_rpc_small_macro(tmp_path):
     build = tmp_path / "build"
     configured = subprocess.run(
         ["cmake", "-S", str(tmp_path), "-B", str(build)],
-        capture_output=True, text=True, timeout=120)
+        capture_output=True, text=True, timeout=TOOL_TIMEOUT)
     assert configured.returncode == 0, configured.stdout + configured.stderr
     compiled = subprocess.run(
         ["cmake", "--build", str(build), "--config", "Release"],
-        capture_output=True, text=True, timeout=120)
+        capture_output=True, text=True, timeout=TOOL_TIMEOUT)
     assert compiled.returncode == 0, compiled.stdout + compiled.stderr
 
 
@@ -200,7 +202,7 @@ def test_metal_kernel_respects_address_spaces(tmp_path, fast, soft):
     checked = subprocess.run(
         [clang, *target, "-x", "clcpp", "-cl-std=clc++2021", "-fsyntax-only", "-Werror",
          "-I", str(ROOT / "worker/generic"), str(source)],
-        capture_output=True, text=True, timeout=120)
+        capture_output=True, text=True, timeout=TOOL_TIMEOUT)
     assert checked.returncode == 0, checked.stderr
 
 
@@ -217,11 +219,11 @@ def test_emitted_metal_source_compiles(engine, probe, tmp_path, option):
     source = tmp_path / "walk.metal"
     source.write_text(subprocess.run(
         [str(engine), option], check=True, capture_output=True,
-        text=True, timeout=60).stdout)
+        text=True, timeout=TOOL_TIMEOUT).stdout)
     compiled = subprocess.run(
         ["xcrun", "-sdk", "macosx", "metal", "-c", str(source),
          "-o", str(tmp_path / "walk.air")],
-        capture_output=True, text=True, timeout=300, env=dict(os.environ))
+        capture_output=True, text=True, timeout=TOOL_TIMEOUT, env=dict(os.environ))
     if compiled.returncode and "Metal Toolchain" in compiled.stderr:
         pytest.skip("the Metal toolchain component is not installed")
     assert compiled.returncode == 0, compiled.stderr

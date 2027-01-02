@@ -15,6 +15,8 @@ import sys
 
 import pytest
 
+from conftest import TOOL_TIMEOUT
+
 import client
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -210,7 +212,8 @@ class TestStateDirectory:
 def test_help_names_the_run_command():
     """A person who types the bare command should be told what to run."""
     result = subprocess.run([sys.executable, "-B", "client.py", "--help"],
-                            cwd=ROOT / "worker", capture_output=True, text=True, timeout=60)
+                            cwd=ROOT / "worker", capture_output=True, text=True,
+                            timeout=TOOL_TIMEOUT)
     assert result.returncode == 0
     assert "ecc-worker" in result.stdout and "run" in result.stdout
     assert "ECC_CAMPAIGN" in result.stdout
